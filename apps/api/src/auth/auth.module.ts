@@ -5,6 +5,7 @@ import type { Env } from '../config/env.js';
 import { UsersModule } from '../users/users.module.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
+import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { PasswordHasher } from './password-hasher.service.js';
 
 // jsonwebtoken types durations as a template literal (`1h`, `15m`); the env is validated as such.
@@ -28,6 +29,8 @@ type ExpiresIn = NonNullable<NonNullable<JwtModuleOptions['signOptions']>['expir
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, PasswordHasher],
+  providers: [AuthService, PasswordHasher, JwtAuthGuard],
+  // JwtModule is re-exported because JwtAuthGuard depends on JwtService wherever it is used.
+  exports: [JwtModule, JwtAuthGuard],
 })
 export class AuthModule {}
