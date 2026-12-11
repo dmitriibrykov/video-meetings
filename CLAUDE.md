@@ -50,6 +50,7 @@ If a change affects the architecture (see below), updating the documentation is 
 - Linters differ: web uses ESLint (flat config, `eslint-config-next` + `eslint-config-prettier`), api uses Oxlint (`.oxlintrc.json`). This is intentional: Oxlint is the NestJS 12 default.
 - There is no shared code between web and api yet. When it is needed (e.g. shared DTO types), create a separate workspace in `packages/*` instead of importing from the sibling app via relative paths.
 - Secrets go only into `.env` / `.env.local` (gitignored); document variables in `.env.example`.
+- MCP servers for Claude Code are shared via the root `.mcp.json` (project scope): currently `playwright` (`@playwright/mcp`) for driving the web app in a browser. Add new ones with `claude mcp add --scope project …`.
 
 ## Keeping documentation up to date
 
