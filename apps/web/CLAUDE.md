@@ -8,6 +8,7 @@ Frontend of the video meetings service. Monorepo-wide rules are in the root `CLA
 
 - Next.js 16, App Router, React 19, TypeScript strict.
 - Tailwind CSS 4 (via `@tailwindcss/turbopack`, no `tailwind.config` — configuration lives in `src/app/globals.css`).
+- UI components: **HeroUI v3** (`@heroui/react` + `@heroui/styles`, built on React Aria; `tailwind-variants` is its peer dependency). `src/app/globals.css` imports `tailwindcss` first, then `@heroui/styles`; HeroUI provides the theme variables (`--background`, `--foreground`, `--accent`, …), so do not redefine them by hand — customize them via HeroUI theming. No provider is needed. Use the v3 API only: compound components (`<Card><Card.Header>`), `onPress` instead of `onClick`, semantic variants (`primary`, `secondary`, `danger`…). Docs for the installed version: `../../node_modules/@heroui/react/docs/llms.txt`. Dark mode is toggled by `class="dark"` / `data-theme="dark"` on `<html>` (no theme switching is set up yet).
 - `cacheComponents` and `partialPrefetching` are enabled in `next.config.ts`.
 - Docs for this exact Next.js version are in `node_modules/next/dist/docs/`. In the monorepo, packages are hoisted to the root `node_modules`, so the path from this folder is `../../node_modules/next/dist/docs/`.
 
