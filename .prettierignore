@@ -10,3 +10,7 @@ package-lock.json
 # agent tooling
 .agents
 .claude
+
+# generated code
+apps/api/src/generated
+apps/api/prisma/migrations
