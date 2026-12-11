@@ -1,0 +1,40 @@
+{
+  "skills": {
+    "git-commit": {
+      "commit": "661f6a79af554bc8dde726805b757a35b3a6224a",
+      "computedHash": "90716f49501831c6c0679509b295495021eae83923d6a39035ce7c2d9cd2e8f2",
+      "skillPath": "skills/git-commit/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "heroui-react": {
+      "commit": "6c75c9c64d93325548f2c2affa98aa404bceba37",
+      "computedHash": "92d0ba29cb5e866f9174f780a452d874ed8ec890c594772664ba38ce1e61c505",
+      "skillPath": "skills/heroui-react/SKILL.md",
+      "source": "heroui-inc/heroui",
+      "sourceType": "github"
+    },
+    "nestjs-best-practices": {
+      "commit": "3986e0cede33958e000f959031cbee0cd83c2941",
+      "computedHash": "15dfabf74412bab8e6232cbe111b56048aac496d2f151a08995f305475d82fad",
+      "skillPath": "skills/nestjs-best-practices/SKILL.md",
+      "source": "Kadajett/agent-nestjs-skills",
+      "sourceType": "github"
+    },
+    "requesting-code-review": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "32bcc25e8c3315d0150f646ee0067c9d4bfbc7719c34012db9c202e17cce8a14",
+      "skillPath": "skills/requesting-code-review/SKILL.md",
+      "source": "obra/superpowers",
+      "sourceType": "github"
+    },
+    "vercel-react-best-practices": {
+      "commit": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
+      "computedHash": "7991ed4fbecdac23f47c1a40c243e00a212a9e7f3604db93959b3ae11dffe299",
+      "skillPath": "skills/react-best-practices/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

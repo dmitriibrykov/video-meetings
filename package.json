@@ -1,0 +1,32 @@
+{
+  "name": "video-meetings",
+  "private": true,
+  "packageManager": "npm@11.21.3",
+  "workspaces": [
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22",
+    "npm": ">=11"
+  },
+  "scripts": {
+    "dev": "concurrently -n web,api -c cyan,magenta \"npm:dev:web\" \"npm:dev:api\"",
+    "dev:web": "npm run dev -w web",
+    "dev:api": "npm run dev -w api",
+    "build": "npm run build --workspaces",
+    "build:web": "npm run build -w web",
+    "build:api": "npm run build -w api",
+    "start:web": "npm run start -w web",
+    "start:api": "npm run start:prod -w api",
+    "lint": "npm run lint --workspaces",
+    "lint:fix": "npm run lint:fix --workspaces",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm run test -w api",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.0",
+    "prettier": "^3.4.2"
+  }
+}
