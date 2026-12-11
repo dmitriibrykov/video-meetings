@@ -12,6 +12,7 @@ An npm workspaces monorepo: frontend and backend of a video meetings service.
 - Node >= 22, **npm >= 11**. npm 10 crashes while installing NestJS 12 dependencies (`Cannot read properties of null (reading 'edgesOut')`). If the system has npm 10, run commands via `npx npm@11 <command>`.
 - Install dependencies from the root only: `npm install`. There is a single `package-lock.json` at the root; `apps/*` must not have their own lock files.
 - Add a package to a specific app: `npm install <pkg> -w web` (or `-w api`). Shared dev tooling (prettier, concurrently) goes into the root `package.json`.
+- **Database**: PostgreSQL 18 in Docker, defined in the root `docker-compose.yml` (service `postgres`, volume `postgres-data`). Credentials and the host port come from the root `.env` (see `.env.example`), with defaults `postgres:postgres@localhost:5432/video_meetings`. The api connects through Prisma using `DATABASE_URL` from the same root `.env`; schema and migrations live in `apps/api/prisma` (see `apps/api/CLAUDE.md`).
 
 ## Commands (from the root)
 
@@ -26,6 +27,11 @@ npm run typecheck        # tsc --noEmit in both
 npm run test             # Vitest (api)
 npm run format           # Prettier on the whole repo
 npm run format:check
+npm run db:up            # start Postgres (Docker) and wait until healthy
+npm run db:down          # stop it (data stays in the volume)
+npm run db:logs          # follow Postgres logs
+npm run db:psql          # psql inside the container
+npm run db:migrate       # apply pending Prisma migrations of the api
 ```
 
 Any script of a single app: `npm run <script> -w web` / `-w api`.

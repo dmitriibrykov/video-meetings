@@ -23,7 +23,12 @@
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run test -w api",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "db:up": "docker compose up -d --wait postgres",
+    "db:down": "docker compose down",
+    "db:logs": "docker compose logs -f postgres",
+    "db:psql": "docker compose exec postgres sh -c 'psql -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\"'",
+    "db:migrate": "npm run prisma:deploy -w api"
   },
   "devDependencies": {
     "concurrently": "^9.2.0",
