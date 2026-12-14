@@ -10,6 +10,7 @@
     },
     "title": "Create your account",
     "subtitle": "Start hosting and joining video meetings in seconds.",
+    "haveAccount": "Already have an account? <link>Sign in</link>",
     "terms": "By creating an account you agree to use video meetings responsibly.",
     "form": {
       "errorTitle": "Could not create the account",
@@ -35,6 +36,88 @@
       "invalidInput": "Please check your email and password and try again.",
       "unexpected": "Something went wrong on our side. Please try again.",
       "corruptedRequest": "The request was corrupted. Please reload the page and try again."
+    }
+  },
+  "login": {
+    "metadata": {
+      "title": "Sign in"
+    },
+    "title": "Welcome back",
+    "subtitle": "Sign in to host and join your video meetings.",
+    "noAccount": "Don't have an account? <link>Create one</link>",
+    "form": {
+      "errorTitle": "Could not sign in",
+      "emailLabel": "Email",
+      "emailPlaceholder": "you@example.com",
+      "passwordLabel": "Password",
+      "passwordPlaceholder": "Enter your password",
+      "showPassword": "Show password",
+      "hidePassword": "Hide password",
+      "submit": "Enter",
+      "submitting": "Signing in…"
+    },
+    "errors": {
+      "emailRequired": "Enter your email address",
+      "emailTooLong": "Email is too long",
+      "emailInvalid": "Enter a valid email address",
+      "passwordRequired": "Enter your password",
+      "passwordTooLong": "Password must be at most {max, plural, one {# character} other {# characters}}",
+      "invalidCredentials": "Wrong email or password. Check them and try again.",
+      "serverUnavailable": "The server is unavailable. Please try again in a moment.",
+      "invalidInput": "Please check your email and password and try again.",
+      "unexpected": "Something went wrong on our side. Please try again.",
+      "corruptedRequest": "The request was corrupted. Please reload the page and try again."
+    }
+  },
+  "home": {
+    "metadata": {
+      "title": "Home"
+    },
+    "greeting": "Hi, {email}!",
+    "subtitle": "Here is what is happening with your meetings.",
+    "logout": "Log out",
+    "loadError": {
+      "title": "Could not load your meetings",
+      "description": "The server is unavailable or something went wrong. Please reload the page in a moment."
+    },
+    "stats": {
+      "title": "Meetings",
+      "description": "{count, plural, =0 {No meetings yet} one {meeting you host or are invited to} other {meetings you host or are invited to}}"
+    },
+    "latest": {
+      "title": "Latest meetings",
+      "description": "The {count} most recently added",
+      "emptyTitle": "No meetings yet",
+      "emptyDescription": "Create your first meeting and it will show up here.",
+      "participants": "{count, plural, =0 {No participants} one {# participant} other {# participants}}"
+    },
+    "createMeeting": {
+      "open": "New meeting",
+      "close": "Close",
+      "title": "New meeting",
+      "description": "Pick a time and invite people by email.",
+      "titleLabel": "Title",
+      "titlePlaceholder": "Weekly sync",
+      "dateLabel": "Date and time",
+      "participantsLabel": "Participants",
+      "participantsPlaceholder": "alice@example.com, bob@example.com",
+      "participantsHint": "Emails separated by commas or new lines. Optional.",
+      "cancel": "Cancel",
+      "submit": "Create meeting",
+      "submitting": "Creating…",
+      "errorTitle": "Could not create the meeting",
+      "errors": {
+        "titleRequired": "Enter a title",
+        "titleTooLong": "Title must be at most {max, plural, one {# character} other {# characters}}",
+        "dateRequired": "Pick a date and time",
+        "dateInvalid": "Enter a valid date and time",
+        "participantsInvalid": "Check the emails: each should look like name@example.com, separated by commas",
+        "participantsTooMany": "You can invite at most {max, plural, one {# participant} other {# participants}}",
+        "serverUnavailable": "The server is unavailable. Please try again in a moment.",
+        "invalidInput": "Please check the meeting details and try again.",
+        "unexpected": "Something went wrong on our side. Please try again.",
+        "corruptedRequest": "The request was corrupted. Please reload the page and try again."
+      }
     }
   }
 }

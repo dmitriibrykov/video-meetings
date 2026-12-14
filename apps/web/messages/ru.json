@@ -10,6 +10,7 @@
     },
     "title": "Создай свой аккаунт",
     "subtitle": "Проводи видеовстречи и подключайся к ним за считанные секунды.",
+    "haveAccount": "Уже есть аккаунт? <link>Войти</link>",
     "terms": "Создавая аккаунт, ты соглашаешься ответственно пользоваться видеовстречами.",
     "form": {
       "errorTitle": "Не удалось создать аккаунт",
@@ -35,6 +36,88 @@
       "invalidInput": "Проверь email и пароль и попробуй ещё раз.",
       "unexpected": "Что-то пошло не так на нашей стороне. Попробуй ещё раз.",
       "corruptedRequest": "Запрос повреждён. Обнови страницу и попробуй ещё раз."
+    }
+  },
+  "login": {
+    "metadata": {
+      "title": "Вход"
+    },
+    "title": "С возвращением",
+    "subtitle": "Войди, чтобы проводить видеовстречи и подключаться к ним.",
+    "noAccount": "Нет аккаунта? <link>Создай его</link>",
+    "form": {
+      "errorTitle": "Не удалось войти",
+      "emailLabel": "Email",
+      "emailPlaceholder": "you@example.com",
+      "passwordLabel": "Пароль",
+      "passwordPlaceholder": "Введи пароль",
+      "showPassword": "Показать пароль",
+      "hidePassword": "Скрыть пароль",
+      "submit": "Войти",
+      "submitting": "Входим…"
+    },
+    "errors": {
+      "emailRequired": "Введи email",
+      "emailTooLong": "Слишком длинный email",
+      "emailInvalid": "Введи корректный email",
+      "passwordRequired": "Введи пароль",
+      "passwordTooLong": "Пароль должен быть не длиннее {max, plural, one {# символа} few {# символов} many {# символов} other {# символа}}",
+      "invalidCredentials": "Неверный email или пароль. Проверь их и попробуй ещё раз.",
+      "serverUnavailable": "Сервер недоступен. Попробуй ещё раз чуть позже.",
+      "invalidInput": "Проверь email и пароль и попробуй ещё раз.",
+      "unexpected": "Что-то пошло не так на нашей стороне. Попробуй ещё раз.",
+      "corruptedRequest": "Запрос повреждён. Обнови страницу и попробуй ещё раз."
+    }
+  },
+  "home": {
+    "metadata": {
+      "title": "Главная"
+    },
+    "greeting": "Привет, {email}!",
+    "subtitle": "Вот что происходит с твоими встречами.",
+    "logout": "Выйти",
+    "loadError": {
+      "title": "Не удалось загрузить встречи",
+      "description": "Сервер недоступен или что-то пошло не так. Обнови страницу чуть позже."
+    },
+    "stats": {
+      "title": "Встречи",
+      "description": "{count, plural, =0 {Встреч пока нет} one {встреча, которую ты проводишь или куда приглашён} few {встречи, которые ты проводишь или куда приглашён} many {встреч, которые ты проводишь или куда приглашён} other {встречи, которые ты проводишь или куда приглашён}}"
+    },
+    "latest": {
+      "title": "Последние встречи",
+      "description": "{count, plural, one {# недавно добавленная} few {# недавно добавленные} many {# недавно добавленных} other {# недавно добавленной}}",
+      "emptyTitle": "Встреч пока нет",
+      "emptyDescription": "Создай первую встречу, и она появится здесь.",
+      "participants": "{count, plural, =0 {Без участников} one {# участник} few {# участника} many {# участников} other {# участника}}"
+    },
+    "createMeeting": {
+      "open": "Новая встреча",
+      "close": "Закрыть",
+      "title": "Новая встреча",
+      "description": "Выбери время и пригласи людей по email.",
+      "titleLabel": "Название",
+      "titlePlaceholder": "Еженедельный созвон",
+      "dateLabel": "Дата и время",
+      "participantsLabel": "Участники",
+      "participantsPlaceholder": "alice@example.com, bob@example.com",
+      "participantsHint": "Email через запятую или с новой строки. Необязательно.",
+      "cancel": "Отмена",
+      "submit": "Создать встречу",
+      "submitting": "Создаём…",
+      "errorTitle": "Не удалось создать встречу",
+      "errors": {
+        "titleRequired": "Введи название",
+        "titleTooLong": "Название должно быть не длиннее {max, plural, one {# символа} few {# символов} many {# символов} other {# символа}}",
+        "dateRequired": "Выбери дату и время",
+        "dateInvalid": "Введи корректные дату и время",
+        "participantsInvalid": "Проверь email: каждый должен выглядеть как name@example.com, через запятую",
+        "participantsTooMany": "Можно пригласить не больше {max, plural, one {# участника} few {# участников} many {# участников} other {# участника}}",
+        "serverUnavailable": "Сервер недоступен. Попробуй ещё раз чуть позже.",
+        "invalidInput": "Проверь данные встречи и попробуй ещё раз.",
+        "unexpected": "Что-то пошло не так на нашей стороне. Попробуй ещё раз.",
+        "corruptedRequest": "Запрос повреждён. Обнови страницу и попробуй ещё раз."
+      }
     }
   }
 }
