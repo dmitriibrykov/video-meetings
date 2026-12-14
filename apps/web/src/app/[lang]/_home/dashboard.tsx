@@ -1,29 +1,19 @@
 import { Alert, Card, Skeleton } from '@heroui/react';
 import { CalendarDays, Users } from 'lucide-react';
-import { getFormatter, getLocale, getTranslations } from 'next-intl/server';
-import { redirect } from '@/i18n/navigation';
-import { fetchMeetings, type Meeting } from '@/lib/meetings';
-import { getSession } from '@/lib/session';
+import { getFormatter, getTranslations } from 'next-intl/server';
+import { verifySession } from '@/lib/dal';
+import { getMeetings, type Meeting } from '@/lib/meetings';
 import { CreateMeeting } from './create-meeting';
 
 const LATEST_COUNT = 3;
 
 /**
  * The signed-in part of the home page. It reads the session cookie and calls the api on every
- * request, so it must render inside `<Suspense>` (Cache Components).
+ * request, so it must render inside `<Suspense>` (Cache Components). Both calls redirect to
+ * sign-in without a valid session (see `src/lib/dal.ts`).
  */
 export async function Dashboard() {
-  const locale = await getLocale();
-  const session = await getSession();
-  if (!session) {
-    return redirect({ href: '/auth/login', locale });
-  }
-
-  // The api verifies the token: a forged or revoked one answers 401 and goes back to sign-in.
-  const result = await fetchMeetings(session.token);
-  if (result.status === 'unauthorized') {
-    return redirect({ href: '/auth/login', locale });
-  }
+  const [session, meetings] = await Promise.all([verifySession(), getMeetings()]);
 
   const t = await getTranslations('home');
 
@@ -39,8 +29,8 @@ export async function Dashboard() {
         <CreateMeeting />
       </section>
 
-      {result.status === 'ok' ? (
-        <MeetingsOverview meetings={result.meetings} />
+      {meetings ? (
+        <MeetingsOverview meetings={meetings} />
       ) : (
         <Alert role="alert" status="danger">
           <Alert.Indicator />

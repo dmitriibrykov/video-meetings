@@ -1,4 +1,6 @@
-import { API_URL } from './api';
+import 'server-only';
+
+import { apiFetch } from './dal';
 
 /** A meeting as the api returns it (`apps/api/src/meetings`); dates are ISO 8601 strings. */
 export interface Meeting {
@@ -11,22 +13,12 @@ export interface Meeting {
   updatedAt: string;
 }
 
-export type MeetingsResult =
-  { status: 'ok'; meetings: Meeting[] } | { status: 'unauthorized' } | { status: 'error' };
-
-/** `GET /meetings`: the meetings the user owns or is invited to. */
-export async function fetchMeetings(token: string): Promise<MeetingsResult> {
-  let response: Response;
-  try {
-    response = await fetch(`${API_URL}/meetings`, {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: 'no-store',
-    });
-  } catch {
-    return { status: 'error' };
-  }
-
-  if (response.status === 401) return { status: 'unauthorized' };
-  if (!response.ok) return { status: 'error' };
-  return { status: 'ok', meetings: (await response.json()) as Meeting[] };
+/**
+ * `GET /meetings`: the meetings the user owns or is invited to. Redirects to sign-in without a
+ * valid session (see `apiFetch`); `null` means the api is unavailable or failed.
+ */
+export async function getMeetings(): Promise<Meeting[] | null> {
+  const response = await apiFetch('/meetings');
+  if (!response?.ok) return null;
+  return (await response.json()) as Meeting[];
 }

@@ -5,9 +5,9 @@ import { refresh } from 'next/cache';
 import { z } from 'zod';
 import { redirect } from '@/i18n/navigation';
 import routing from '@/i18n/routing';
-import { API_URL } from '@/lib/api';
+import { apiFetch, verifySession } from '@/lib/dal';
 import type { Meeting } from '@/lib/meetings';
-import { clearSession, getSession } from '@/lib/session';
+import { clearSession } from '@/lib/session';
 import { createMeetingSchema, type CreateMeetingState } from './schema';
 
 /** `locale` is bound on the client; it arrives over the network, so it is validated here. */
@@ -28,10 +28,8 @@ export async function createMeeting(
     return { error: 'corruptedRequest' };
   }
 
-  const session = await getSession();
-  if (!session) {
-    return redirect({ href: '/auth/login', locale });
-  }
+  // Before validation: with an expired session, go to sign-in rather than show field errors.
+  await verifySession(locale);
 
   const parsed = createMeetingSchema.safeParse({
     title: formData.get('title'),
@@ -45,24 +43,18 @@ export async function createMeeting(
     };
   }
 
-  let response: Response;
-  try {
-    response = await fetch(`${API_URL}/meetings`, {
+  // Redirects to sign-in if the api rejects the token.
+  const response = await apiFetch(
+    '/meetings',
+    {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.token}`,
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(parsed.data),
-      cache: 'no-store',
-    });
-  } catch {
+    },
+    locale,
+  );
+  if (!response) {
     return { error: 'serverUnavailable' };
-  }
-
-  if (response.status === 401) {
-    await clearSession();
-    return redirect({ href: '/auth/login', locale });
   }
   if (response.status === 400) {
     return { error: 'invalidInput' };
