@@ -1,0 +1,27 @@
+/* Tailwind CSS v4 must come first */
+@import 'tailwindcss';
+
+/* HeroUI v3 styles and theme variables (--background, --foreground, --accent, …) */
+@import '@heroui/styles';
+
+/* Theme token overrides: the HeroUI defaults miss WCAG AA (4.5:1) for normal-size text. */
+@layer theme {
+  :root {
+    /* White text on the accent (primary buttons): 3.6:1 by default, now 4.75:1. */
+    --accent: oklch(0.55 0.195 253.83);
+    /* Muted text on --background: 4.43:1 by default, now 5.07:1. Dark mode sets its own. */
+    --muted: oklch(0.52 0.0138 285.94);
+  }
+}
+
+/* Fields at least 44px tall on touch screens, HeroUI's default height from `md` up. */
+@layer components {
+  .input-group {
+    @apply min-h-11 md:min-h-10;
+  }
+}
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}

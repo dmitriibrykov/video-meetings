@@ -36,6 +36,8 @@ npm run db:migrate       # apply pending Prisma migrations of the api
 
 Any script of a single app: `npm run <script> -w web` / `-w api`.
 
+The user always runs the dev servers themselves. Do not start `npm run dev*` and do not probe whether they are up: assume web is on http://localhost:3000 and api on http://localhost:4000, and use them directly (e.g. via the Playwright MCP).
+
 ## Verifying changes
 
 Before considering a task done, run for the affected apps: `lint`, `typecheck`, `test` (api) and `format:check`. If the build configuration changed, also run `build`.
@@ -46,10 +48,12 @@ If a change affects the architecture (see below), updating the documentation is 
 
 - **Language: English** for everything written in the repo — documentation, code comments, identifiers, commit messages, PR descriptions — unless explicitly told otherwise.
 - TypeScript strict in both apps.
-- Formatting: a single `.prettierrc` at the root (single quotes, trailing commas, print width 100). Do not add separate Prettier configs in `apps/*`. A `PostToolUse` hook in `.claude/settings.json` runs Prettier on every file after Write/Edit, so there is no need to format manually.
+- Formatting: a single `.prettierrc` and `.prettierignore` at the root (single quotes, trailing commas, print width 100). Do not add separate Prettier configs in `apps/*`; app-level Prettier scripts pass `--ignore-path ../../.prettierignore`. A `PostToolUse` hook in `.claude/settings.json` runs Prettier on every file after Write/Edit, so there is no need to format manually.
 - Linters differ: web uses ESLint (flat config, `eslint-config-next` + `eslint-config-prettier`), api uses Oxlint (`.oxlintrc.json`). This is intentional: Oxlint is the NestJS 12 default.
 - There is no shared code between web and api yet. When it is needed (e.g. shared DTO types), create a separate workspace in `packages/*` instead of importing from the sibling app via relative paths.
 - Secrets go only into `.env` / `.env.local` (gitignored); document variables in `.env.example`.
+- **UI/UX checks** (reviewing a page, component or form) are always done with the `ui-ux-pro-max` skill: load it first, follow its rules and targeted searches, then verify on the running app via the Playwright MCP. Do not review UI/UX from judgment alone.
+- MCP servers for Claude Code are shared via the root `.mcp.json` (project scope): currently `playwright` (`@playwright/mcp`) for driving the web app in a browser. Add new ones with `claude mcp add --scope project …`.
 
 ## Keeping documentation up to date
 

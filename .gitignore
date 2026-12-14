@@ -26,6 +26,10 @@ npm-debug.log*
 .vscode/*
 !.vscode/extensions.json
 .idea/
+# Playwright MCP output (screenshots, snapshots, console logs)
+.playwright-mcp/
+# Python bytecode (e.g. from the ui-ux-pro-max skill's search scripts)
+__pycache__/
 
 # generated code
 apps/api/src/generated/

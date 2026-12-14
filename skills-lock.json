@@ -21,16 +21,30 @@
       "source": "Kadajett/agent-nestjs-skills",
       "sourceType": "github"
     },
+    "next-intl-add-language": {
+      "commit": "661f6a79af554bc8dde726805b757a35b3a6224a",
+      "computedHash": "5641119562904f7a778117cc159e0ecb938f2c2e0e91c950e88d4a0525c3d13e",
+      "skillPath": "skills/next-intl-add-language/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
     "requesting-code-review": {
-      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
-      "computedHash": "32bcc25e8c3315d0150f646ee0067c9d4bfbc7719c34012db9c202e17cce8a14",
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "computedHash": "06427b61d50100719795e9376c9f001a2b7fc94ad6cf1053c89ea1b73c231790",
       "skillPath": "skills/requesting-code-review/SKILL.md",
       "source": "obra/superpowers",
       "sourceType": "github"
     },
+    "ui-ux-pro-max": {
+      "commit": "dc798091282c826f85948d65968ac75492e62b9d",
+      "computedHash": "587e5d39a5acee5fa6405752bf4defa79c277e6a56b7e3febc64c700b8d606f1",
+      "skillPath": ".claude/skills/ui-ux-pro-max/SKILL.md",
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sourceType": "github"
+    },
     "vercel-react-best-practices": {
-      "commit": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
-      "computedHash": "7991ed4fbecdac23f47c1a40c243e00a212a9e7f3604db93959b3ae11dffe299",
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "computedHash": "5b2570ca07db182833ba721f0f2c4482370a91a2d4b494050c3388fb8efe6a05",
       "skillPath": "skills/react-best-practices/SKILL.md",
       "source": "vercel-labs/agent-skills",
       "sourceType": "github"

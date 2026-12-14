@@ -1,0 +1,40 @@
+{
+  "metadata": {
+    "title": "Video Meetings",
+    "titleTemplate": "%s · Video Meetings",
+    "description": "Host and join video meetings right in your browser."
+  },
+  "register": {
+    "metadata": {
+      "title": "Create an account"
+    },
+    "title": "Create your account",
+    "subtitle": "Start hosting and joining video meetings in seconds.",
+    "terms": "By creating an account you agree to use video meetings responsibly.",
+    "form": {
+      "errorTitle": "Could not create the account",
+      "emailLabel": "Email",
+      "emailPlaceholder": "you@example.com",
+      "passwordLabel": "Password",
+      "passwordPlaceholder": "Create a password",
+      "passwordHint": "At least {min, plural, one {# character} other {# characters}}",
+      "showPassword": "Show password",
+      "hidePassword": "Hide password",
+      "submit": "Create account",
+      "submitting": "Creating account…"
+    },
+    "errors": {
+      "emailRequired": "Enter your email address",
+      "emailTooLong": "Email is too long",
+      "emailInvalid": "Enter a valid email address",
+      "emailTaken": "An account with this email already exists",
+      "passwordRequired": "Enter a password",
+      "passwordTooShort": "Password must be at least {min, plural, one {# character} other {# characters}}",
+      "passwordTooLong": "Password must be at most {max, plural, one {# character} other {# characters}}",
+      "serverUnavailable": "The server is unavailable. Please try again in a moment.",
+      "invalidInput": "Please check your email and password and try again.",
+      "unexpected": "Something went wrong on our side. Please try again.",
+      "corruptedRequest": "The request was corrupted. Please reload the page and try again."
+    }
+  }
+}
