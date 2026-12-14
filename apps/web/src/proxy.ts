@@ -7,7 +7,7 @@ import { SESSION_COOKIE } from './lib/session';
 const intlMiddleware = createMiddleware(routing);
 
 /** Pages open without a session (paths after the locale prefix). Every other page needs one. */
-const PUBLIC_PATHS = ['/auth/login', '/register'];
+const PUBLIC_PATHS = ['/auth/login', '/auth/register'];
 
 /**
  * 1. Optimistic auth check: a visitor without the session cookie is sent to sign-in before the

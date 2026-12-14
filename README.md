@@ -21,7 +21,7 @@ npm run db:migrate     # create the tables (Prisma migrations of the api)
 
 Defaults: `postgres:postgres@localhost:5432/video_meetings`. The api reads `DATABASE_URL`, `JWT_SECRET` and `JWT_EXPIRES_IN` from the same `.env` and refuses to start without them. Data persists in the `postgres-data` volume; `docker compose down -v` wipes it.
 
-The web app reads its own env from `apps/web/` (see `apps/web/.env.example`): `API_URL` points it at the api (default `http://localhost:4000`). Pages: home (signed-in users only) at `http://localhost:3000/`, sign-in at `/auth/login`, sign-up at `/register`.
+The web app reads its own env from `apps/web/` (see `apps/web/.env.example`): `API_URL` points it at the api (default `http://localhost:4000`). Pages: home (signed-in users only) at `http://localhost:3000/`, sign-in at `/auth/login`, sign-up at `/auth/register`.
 
 ## Scripts (run from the root)
 

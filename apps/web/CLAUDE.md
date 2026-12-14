@@ -22,8 +22,8 @@ Frontend of the video meetings service. Monorepo-wide rules are in the root `CLA
   - `_home/dashboard.tsx` — `Dashboard` (server): gets the session and the meetings from the DAL (`src/lib/dal.ts`); shows the greeting, the meetings count and the 3 most recently added meetings. `DashboardSkeleton` is its fallback.
   - `_home/create-meeting.tsx` (client) — "New meeting" button + HeroUI `Modal` form; `_home/logout-button.tsx` (client).
   - `_home/actions.ts` — Server Actions `createMeeting` (`POST /meetings`, then `refresh()`) and `logout`; `_home/schema.ts` — create-meeting Zod schema + form state type.
-- `src/app/[lang]/auth/login/` — sign-in page (`POST /auth/login`, then redirect to `/`); same file layout as `register/`.
-- `src/app/[lang]/register/` — sign-up page: `page.tsx` (server), `register-form.tsx` (client, HeroUI form with `useActionState`), `actions.ts` (Server Action calling `POST /auth/register`), `schema.ts` (Zod schema + form state type).
+- `src/app/[lang]/auth/login/` — sign-in page (`POST /auth/login`, then redirect to `/`); same file layout as `auth/register/`.
+- `src/app/[lang]/auth/register/` — sign-up page: `page.tsx` (server), `register-form.tsx` (client, HeroUI form with `useActionState`), `actions.ts` (Server Action calling `POST /auth/register`), `schema.ts` (Zod schema + form state type).
 - `src/components/` — components shared between routes: `auth-shell.tsx` (centered card layout of the sign-in and sign-up pages).
 - `src/lib/api.ts` — `API_URL` (server-only api base URL).
 - `src/lib/session.ts` — the httpOnly `access_token` cookie: `setSession()` (expiry taken from the JWT `exp`), `getSession()` (token + email, decoded, **not verified**), `clearSession()`. Pages and actions do not call `getSession()` directly; they go through the DAL.
@@ -54,7 +54,7 @@ Frontend of the video meetings service. Monorepo-wide rules are in the root `CLA
 
 ## Authentication
 
-Every page under `[lang]` needs a signed-in user unless its path is in `PUBLIC_PATHS` in `src/proxy.ts` (now `/auth/login` and `/register`); new routes are protected by default. The check has two layers, as recommended by Next's authentication guide (`../../node_modules/next/dist/docs/app/guides/authentication.md`):
+Every page under `[lang]` needs a signed-in user unless its path is in `PUBLIC_PATHS` in `src/proxy.ts` (now `/auth/login` and `/auth/register`); new routes are protected by default. The check has two layers, as recommended by Next's authentication guide (`../../node_modules/next/dist/docs/app/guides/authentication.md`):
 
 1. **Proxy (optimistic)** — `src/proxy.ts` redirects to `/<locale>/auth/login` when the `access_token` cookie is missing, before anything renders. It does not verify the cookie (Proxy runs on every request, prefetches included), so it is not the security boundary.
 2. **Data Access Layer** — `src/lib/dal.ts` (`server-only`), used by every Server Component and Server Action that needs the user:

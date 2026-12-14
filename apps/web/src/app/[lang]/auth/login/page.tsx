@@ -24,7 +24,7 @@ export default function LoginPage() {
                 className={linkVariants().base({
                   className: 'font-medium underline underline-offset-4',
                 })}
-                href="/register"
+                href="/auth/register"
               >
                 {chunks}
               </Link>
