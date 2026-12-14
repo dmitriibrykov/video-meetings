@@ -30,6 +30,7 @@ Frontend of the video meetings service. Monorepo-wide rules are in the root `CLA
 - `src/lib/dal.ts` — Data Access Layer (`server-only`): `verifySession()` and `apiFetch()`, see "Authentication" below.
 - `src/lib/meetings.ts` — `Meeting` type and `getMeetings()` (`GET /meetings` through `apiFetch`).
 - `public/` — static assets.
+- `.lintstagedrc.json` — pre-commit task for staged files (ESLint); see "Git hooks" in the root `CLAUDE.md`.
 - Import alias: `@/*` → `src/*`.
 
 ## Internationalization

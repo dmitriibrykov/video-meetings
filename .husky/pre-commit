@@ -1,0 +1,2 @@
+# Staged files only: lint them and run the api tests that import them (see apps/*/.lintstagedrc.json).
+npx lint-staged

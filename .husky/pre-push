@@ -1,0 +1,3 @@
+# The whole repo: full lint and the full test suite.
+npm run lint
+npm test
