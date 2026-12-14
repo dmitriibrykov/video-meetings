@@ -8,8 +8,8 @@
     "start": "next start --port 3000",
     "lint": "eslint",
     "lint:fix": "eslint --fix",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format": "prettier --ignore-path ../../.prettierignore --write .",
+    "format:check": "prettier --ignore-path ../../.prettierignore --check .",
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
