@@ -26,6 +26,7 @@ Backend of the video meetings service. Monorepo-wide rules are in the root `CLAU
 - `src/auth/` — `AuthModule`: `POST /auth/register` (201) and `POST /auth/login` (200), both take `{ email, password }` and return `{ accessToken }`. Errors: 400 invalid input, 409 email taken, 401 bad credentials (one message for unknown email and wrong password). Emails are trimmed and lowercased. Also exports `JwtAuthGuard` (`jwt-auth.guard.ts`) and `CurrentUser` / `AuthUser` (`auth-user.ts`).
 - `src/meetings/` — `MeetingsModule` over the `meetings` table, all routes behind `JwtAuthGuard`: `POST /meetings` (201) takes `{ title, date, participants }` (`date` is ISO 8601 with a timezone, `participants` are emails, normalized and deduplicated) with the current user as owner; `GET /meetings` lists meetings the user owns or is a participant of (matched by email), ordered by `date`; `GET /meetings/:id` returns one of them, 404 when it is missing, not visible to the user, or the id is not a UUID.
 - Unit tests sit next to the code as `*.spec.ts` and mock their dependencies. E2E tests are in `test/` and run against the real database from `DATABASE_URL` (Postgres up and migrated); they must clean up the rows they create.
+- `.lintstagedrc.json` — pre-commit tasks for staged `src/` and `test/` files: Oxlint, then `vitest related` (see "Git hooks" in the root `CLAUDE.md`).
 - New features go into separate modules (`src/<feature>/<feature>.module.ts`); generate them with `npx nest g module|controller|service <name>` from this folder.
 
 ## Commands

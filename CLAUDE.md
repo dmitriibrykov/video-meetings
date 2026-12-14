@@ -52,6 +52,10 @@ If a change affects the architecture (see below), updating the documentation is 
 - Linters differ: web uses ESLint (flat config, `eslint-config-next` + `eslint-config-prettier`), api uses Oxlint (`.oxlintrc.json`). This is intentional: Oxlint is the NestJS 12 default.
 - There is no shared code between web and api yet. When it is needed (e.g. shared DTO types), create a separate workspace in `packages/*` instead of importing from the sibling app via relative paths.
 - Secrets go only into `.env` / `.env.local` (gitignored); document variables in `.env.example`.
+- **Git hooks**: husky (root `devDependency`, installed by the `prepare` script).
+  - `pre-commit` runs `lint-staged` on the staged files only. Each app has its own `.lintstagedrc.json`; tasks run in that app's folder and a staged file uses the nearest config (files outside `apps/*` are not checked). web: ESLint. api: Oxlint, then `vitest related` (only the tests that import the staged files).
+  - `pre-push` runs the full `npm run lint` and `npm test`.
+  - If a hook fails, fix the cause and commit/push again; do not bypass it with `--no-verify` unless the user asks.
 - **UI/UX checks** (reviewing a page, component or form) are always done with the `ui-ux-pro-max` skill: load it first, follow its rules and targeted searches, then verify on the running app via the Playwright MCP. Do not review UI/UX from judgment alone.
 - MCP servers for Claude Code are shared via the root `.mcp.json` (project scope): currently `playwright` (`@playwright/mcp`) for driving the web app in a browser. Add new ones with `claude mcp add --scope project …`.
 

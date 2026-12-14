@@ -42,3 +42,5 @@ The web app reads its own env from `apps/web/` (see `apps/web/.env.example`): `A
 | `npm run db:migrate`                      | Apply pending Prisma migrations (api) |
 
 Per-app commands: `npm run <script> -w web` or `-w api`.
+
+Git hooks ([husky](https://typicode.github.io/husky/), set up by `npm install` through the `prepare` script): `pre-commit` lints the staged files and runs the api tests related to them ([lint-staged](https://github.com/lint-staged/lint-staged), configs in `apps/*/.lintstagedrc.json`); `pre-push` runs the full `npm run lint` and `npm test`. A failure blocks the commit or push.

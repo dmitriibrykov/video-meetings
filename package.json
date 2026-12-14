@@ -28,10 +28,13 @@
     "db:down": "docker compose down",
     "db:logs": "docker compose logs -f postgres",
     "db:psql": "docker compose exec postgres sh -c 'psql -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\"'",
-    "db:migrate": "npm run prisma:deploy -w api"
+    "db:migrate": "npm run prisma:deploy -w api",
+    "prepare": "husky"
   },
   "devDependencies": {
     "concurrently": "^9.2.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.0",
     "prettier": "^3.4.2"
   }
 }
