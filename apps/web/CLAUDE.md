@@ -18,10 +18,17 @@ Frontend of the video meetings service. Monorepo-wide rules are in the root `CLA
 
 - `src/app/[lang]/` — App Router routes; every route lives under the `[lang]` root segment (the root `layout.tsx` is here, it 404s on an unknown locale, loads Geist with the `cyrillic` subset for `ru`, and sets the translated title template and description from the `metadata` namespace).
 - `src/app/favicon.ico` — stays at the app root, outside `[lang]`, so it is served at `/favicon.ico`.
-- `src/app/[lang]/register/` — sign-up page: `page.tsx` (server), `register-form.tsx` (client, HeroUI form with `useActionState`), `actions.ts` (Server Action calling `POST /auth/register`), `schema.ts` (Zod schema + form state type).
-- `src/components/` — components shared between routes: `auth-shell.tsx` (centered card layout of the auth pages).
+- `src/app/[lang]/page.tsx` — home page, signed-in users only. The header (app name, logout) is the static shell; the rest lives in `_home/` and streams in under `<Suspense>`:
+  - `_home/dashboard.tsx` — `Dashboard` (server): gets the session and the meetings from the DAL (`src/lib/dal.ts`); shows the greeting, the meetings count and the 3 most recently added meetings. `DashboardSkeleton` is its fallback.
+  - `_home/create-meeting.tsx` (client) — "New meeting" button + HeroUI `Modal` form; `_home/logout-button.tsx` (client).
+  - `_home/actions.ts` — Server Actions `createMeeting` (`POST /meetings`, then `refresh()`) and `logout`; `_home/schema.ts` — create-meeting Zod schema + form state type.
+- `src/app/[lang]/auth/login/` — sign-in page (`POST /auth/login`, then redirect to `/`); same file layout as `auth/register/`.
+- `src/app/[lang]/auth/register/` — sign-up page: `page.tsx` (server), `register-form.tsx` (client, HeroUI form with `useActionState`), `actions.ts` (Server Action calling `POST /auth/register`), `schema.ts` (Zod schema + form state type).
+- `src/components/` — components shared between routes: `auth-shell.tsx` (centered card layout of the sign-in and sign-up pages).
 - `src/lib/api.ts` — `API_URL` (server-only api base URL).
-- `src/lib/session.ts` — `setSession()` stores the api access token in the httpOnly `access_token` cookie (expiry taken from the JWT `exp`).
+- `src/lib/session.ts` — the httpOnly `access_token` cookie: `setSession()` (expiry taken from the JWT `exp`), `getSession()` (token + email, decoded, **not verified**), `clearSession()`. Pages and actions do not call `getSession()` directly; they go through the DAL.
+- `src/lib/dal.ts` — Data Access Layer (`server-only`): `verifySession()` and `apiFetch()`, see "Authentication" below.
+- `src/lib/meetings.ts` — `Meeting` type and `getMeetings()` (`GET /meetings` through `apiFetch`).
 - `public/` — static assets.
 - Import alias: `@/*` → `src/*`.
 
@@ -31,8 +38,8 @@ Frontend of the video meetings service. Monorepo-wide rules are in the root `CLA
   - `src/i18n/routing.ts` — locales config.
   - `src/i18n/navigation.ts` — locale-aware `Link`, `redirect`, `usePathname`, `useRouter`; use them instead of `next/link` / `next/navigation`. It is a separate file on purpose: `src/proxy.ts` imports `routing.ts`, and `createNavigation` pulls in `next/root-params`, which breaks the proxy bundle.
   - `src/i18n/request.ts` — request config; reads the locale from `next/root-params` (`lang()`).
-  - `src/proxy.ts` — next-intl middleware (locale detection and redirects).
-  - `messages/<locale>.json` — catalogs, one namespace per route (`register`, …).
+  - `src/proxy.ts` — the optimistic auth check (see "Authentication" below), then the next-intl middleware (locale detection and redirects).
+  - `messages/<locale>.json` — catalogs, one namespace per route (`home`, `login`, `register`, …).
 - **Server Actions cannot translate**: `next/root-params` is unavailable there, so `getTranslations`/`getLocale` fail. Actions return error codes (keys of the route's `errors` namespace, typed as a union, e.g. `RegisterErrorCode`) and the client component translates them; Zod messages in shared schemas are such codes too. If an action needs the locale (e.g. for `redirect`), the client passes it via `action.bind(null, locale)`.
 - Page titles: `generateMetadata` with `getTranslations`.
 - All user-facing strings are rendered with `useTranslations` from `next-intl`,
@@ -44,6 +51,20 @@ Frontend of the video meetings service. Monorepo-wide rules are in the root `CLA
 - Use ICU arguments instead of string concatenation to give translators the flexibility
   to change the order of words within a sentence.
 - After changing messages, run `npx eloqnt lint` and fix the reported errors.
+
+## Authentication
+
+Every page under `[lang]` needs a signed-in user unless its path is in `PUBLIC_PATHS` in `src/proxy.ts` (now `/auth/login` and `/auth/register`); new routes are protected by default. The check has two layers, as recommended by Next's authentication guide (`../../node_modules/next/dist/docs/app/guides/authentication.md`):
+
+1. **Proxy (optimistic)** — `src/proxy.ts` redirects to `/<locale>/auth/login` when the `access_token` cookie is missing, before anything renders. It does not verify the cookie (Proxy runs on every request, prefetches included), so it is not the security boundary.
+2. **Data Access Layer** — `src/lib/dal.ts` (`server-only`), used by every Server Component and Server Action that needs the user:
+   - `verifySession(locale?)` returns `{ token, email }` or redirects to sign-in; memoized per request with React `cache`.
+   - `apiFetch(path, init?, locale?)` calls the api with `Authorization: Bearer <token>`, redirects to sign-in on a 401, and returns `null` when the api is unreachable. Put new authenticated api calls in `src/lib/*` functions built on it (like `getMeetings()`).
+   - Server Components may omit `locale`; Server Actions must pass their validated bound locale (`getLocale()` fails in actions).
+   - The web app cannot check the JWT signature; the api does on every `apiFetch`. Render session fields (the email) only together with data loaded through `apiFetch`, so a forged cookie ends in a redirect.
+   - Components that call the DAL read request data, so they render inside `<Suspense>` (Cache Components).
+
+Not used on purpose: client hooks (cannot read the httpOnly cookie, check only after render, protect nothing on the server), HOCs (cover pages but not Server Actions), and auth checks in layouts (layouts do not re-render on client navigation). The sign-in page does not redirect signed-in users away: with a token the api rejects, that would loop between the two pages.
 
 ## Commands
 
@@ -58,7 +79,9 @@ npm run typecheck -w web   # next typegen && tsc --noEmit
 
 - `PageProps<'/route'>` and `LayoutProps<'/route'>` are global types generated by `next typegen`. That is why `typecheck` runs `next typegen` first; plain `tsc` fails without it.
 - Components are server components by default. Add `'use client'` only where state, effects or browser APIs are actually needed (for video meetings: WebRTC, media devices).
-- **Talking to the api**: only from the server (Server Actions, Server Components), never from the browser — the api has no CORS and the access token must not reach client JS. The base URL is `API_URL` (default `http://localhost:4000`), documented in `apps/web/.env.example`; Next loads env files from `apps/web/`, not from the monorepo root `.env`. After sign-up the token is kept in the httpOnly `access_token` cookie (`src/lib/session.ts`); send it to the api as `Authorization: Bearer <token>`.
+- **Talking to the api**: only from the server (Server Actions, Server Components), never from the browser — the api has no CORS and the access token must not reach client JS. The base URL is `API_URL` (default `http://localhost:4000`), documented in `apps/web/.env.example`; Next loads env files from `apps/web/`, not from the monorepo root `.env`. After sign-in or sign-up the token is kept in the httpOnly `access_token` cookie (`src/lib/session.ts`); send it to the api as `Authorization: Bearer <token>`.
+- Do not call `Date.now()` / `new Date()` while rendering request-time components; Cache Components rejects it during prerendering.
+- **Private folders** (`_name/`) hold a route's components and actions when they would clutter the segment, e.g. `src/app/[lang]/_home/` (the home page sits in the root segment next to `layout.tsx`).
 - **Forms with Server Actions + HeroUI**: dispatch the action from `onSubmit` (`event.preventDefault()`, then `startTransition(() => formAction(formData))`) rather than `<Form action={…}>` — React resets the form after a form action and React Aria clears even controlled fields, wiping user input on a server error. Pass server field errors to `<Form validationErrors>` so they show in each field's `FieldError`.
 - **Client-side validation**: give each `TextField` a `validate` that runs the field's Zod schema and translates its error code. Its result overrides the browser's own messages for `required` / `type` / `minLength`, which are in the browser's language rather than the page's. Keep `isRequired` and `type` for the asterisk and the mobile keyboard.
 - **Form-level errors**: HeroUI's `Alert` has no live-region role. Give it `role="alert"` and `tabIndex={-1}`. After a server error, move focus to the alert, or to the first `aria-invalid` input for field errors. React Aria does this only for client-side errors.
