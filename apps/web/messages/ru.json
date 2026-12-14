@@ -1,0 +1,40 @@
+{
+  "metadata": {
+    "title": "Видеовстречи",
+    "titleTemplate": "%s · Видеовстречи",
+    "description": "Проводи видеовстречи и подключайся к ним прямо в браузере."
+  },
+  "register": {
+    "metadata": {
+      "title": "Создание аккаунта"
+    },
+    "title": "Создай свой аккаунт",
+    "subtitle": "Проводи видеовстречи и подключайся к ним за считанные секунды.",
+    "terms": "Создавая аккаунт, ты соглашаешься ответственно пользоваться видеовстречами.",
+    "form": {
+      "errorTitle": "Не удалось создать аккаунт",
+      "emailLabel": "Email",
+      "emailPlaceholder": "you@example.com",
+      "passwordLabel": "Пароль",
+      "passwordPlaceholder": "Придумай пароль",
+      "passwordHint": "Не менее {min, plural, one {# символа} few {# символов} many {# символов} other {# символа}}",
+      "showPassword": "Показать пароль",
+      "hidePassword": "Скрыть пароль",
+      "submit": "Создать аккаунт",
+      "submitting": "Создаём аккаунт…"
+    },
+    "errors": {
+      "emailRequired": "Введи email",
+      "emailTooLong": "Слишком длинный email",
+      "emailInvalid": "Введи корректный email",
+      "emailTaken": "Аккаунт с таким email уже существует",
+      "passwordRequired": "Введи пароль",
+      "passwordTooShort": "Пароль должен быть не короче {min, plural, one {# символа} few {# символов} many {# символов} other {# символа}}",
+      "passwordTooLong": "Пароль должен быть не длиннее {max, plural, one {# символа} few {# символов} many {# символов} other {# символа}}",
+      "serverUnavailable": "Сервер недоступен. Попробуй ещё раз чуть позже.",
+      "invalidInput": "Проверь email и пароль и попробуй ещё раз.",
+      "unexpected": "Что-то пошло не так на нашей стороне. Попробуй ещё раз.",
+      "corruptedRequest": "Запрос повреждён. Обнови страницу и попробуй ещё раз."
+    }
+  }
+}
