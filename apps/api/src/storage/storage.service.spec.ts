@@ -1,4 +1,5 @@
 import {
+  CopyObjectCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
   HeadObjectCommand,
@@ -115,6 +116,20 @@ describe('StorageService', () => {
       s3.on(HeadObjectCommand).rejects(new Error('boom'));
 
       await expect(storage.head('k')).rejects.toThrow('boom');
+    });
+  });
+
+  describe('copy', () => {
+    it('copies within the bucket on the server side', async () => {
+      s3.on(CopyObjectCommand).resolves({});
+
+      await storage.copy('meetings/m1/uploads/f1', 'meetings/m1/files/f1');
+
+      expect(s3.commandCalls(CopyObjectCommand)[0]?.args[0].input).toEqual({
+        Bucket: 'meeting-files',
+        Key: 'meetings/m1/files/f1',
+        CopySource: 'meeting-files/meetings/m1/uploads/f1',
+      });
     });
   });
 

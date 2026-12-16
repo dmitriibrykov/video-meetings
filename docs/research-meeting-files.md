@@ -153,7 +153,7 @@ After the checksum change, still verify the result: a presigned URL must not con
 | `delete(keys[])`                                                           | `DeleteObjects` (batches of 1000; ignores missing keys)            |
 | `deletePrefix(prefix)`                                                     | `ListObjectsV2` + `DeleteObjects` (meeting deletion)               |
 
-**Key layout:** `meetings/{meetingId}/files/{fileId}` and `meetings/{meetingId}/previews/{fileId}.webp`. Never put the user's file name in a key, which avoids path tricks and encoding problems. The meeting prefix lets the future meeting deletion remove everything with `deletePrefix('meetings/{id}/')`.
+**Key layout:** `meetings/{meetingId}/uploads/{fileId}` (where the browser uploads), `meetings/{meetingId}/files/{fileId}` (the final copy) and `meetings/{meetingId}/previews/{fileId}.webp`. A presigned POST can be reused until it expires, so `complete` copies the upload to the final key (`CopyObject`) and deletes the upload object: re-posting afterwards only touches the upload key, never a file that was already checked and served. Decided in the Phase 1 review. Never put the user's file name in a key, which avoids path tricks and encoding problems. The meeting prefix lets the future meeting deletion remove everything with `deletePrefix('meetings/{id}/')`.
 
 **Environment variables** (Zod schema in `src/config/env.ts` and `.env.example`):
 
@@ -211,7 +211,8 @@ Browser (client panel)        Next (Server Actions)            api              
   XHR POST FormData(fields…, file LAST) ─────────────────────────────────────────────────▶ policy check
   upload.onprogress → progress bar                                                       ◀ 204
   ──────────────────────▶ completeUpload(fileId) ───────▶ POST …/files/:fileId/complete
-                                                          HEAD (size == declared?)
+                                                          HEAD upload key (size == declared?)
+                                                          CopyObject → final key, delete upload key
                                                           detect type from bytes (§5)
                                                           ok → status=uploaded, kick preview job
                                                           bad → delete object+row, 422 {code}
@@ -342,7 +343,7 @@ The chunked tokenizer reads with **ranged GETs** and can seek, which matters for
 Rules:
 
 1. At **request** time, choose `kind` from the extension and declared MIME, and reject at once on an unknown type or `size > limit(kind)`. This gives a fast failure before any bytes are sent.
-2. At **complete** time: `HEAD` → `ContentLength === declared size` (always true under the exact-size policy; this is a safeguard). Then detect the type → it must be on the allowlist **and** in the same family as the declared extension. Otherwise delete the object and the row and return `422 { code: 'typeMismatch' | 'unsupportedType' }`. A renamed `.exe` is detected as `application/x-msdownload` → `unsupportedType`.
+2. At **complete** time, after the copy to the final key (§2), run the checks on the **final** key: `HEAD` → `ContentLength === declared size` (always true under the exact-size policy; this is a safeguard). Then detect the type → it must be on the allowlist **and** in the same family as the declared extension. Otherwise delete the object and the row and return `422 { code: 'typeMismatch' | 'unsupportedType' }`. A renamed `.exe` is detected as `application/x-msdownload` → `unsupportedType`.
 3. Store the **detected** MIME type (normalized, e.g. `audio/mp4` for m4a) as `mimeType`. This is what downloads use for `ResponseContentType`.
 
 **Error contract** (stable codes, documented in `apps/api/CLAUDE.md` and mirrored as a TypeScript union in web):

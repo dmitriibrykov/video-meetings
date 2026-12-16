@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import type { AuthUser } from '../auth/auth-user.js';
 import type { MeetingFile, MeetingFileKind, PreviewState } from '../generated/prisma/client.js';
@@ -38,8 +38,18 @@ type FileWithUploader = MeetingFile & { uploader: { id: string; email: string } 
 
 const withUploader = { uploader: { select: { id: true, email: true } } } as const;
 
+/** Final location of a completed file; the only key downloads and previews read. */
 export function storageKeyFor(meetingId: string, fileId: string): string {
   return `meetings/${meetingId}/files/${fileId}`;
+}
+
+/**
+ * Where the client uploads to. A presigned POST can be reused until it expires, so uploads land
+ * here and `complete` copies them to the final key: re-posting afterwards cannot replace a file
+ * that was already checked and shown to others.
+ */
+export function uploadKeyFor(meetingId: string, fileId: string): string {
+  return `meetings/${meetingId}/uploads/${fileId}`;
 }
 
 /** Phase 1 has no type allowlist yet: audio and video are recordings, the rest are documents. */
@@ -66,6 +76,8 @@ const fileNotFound = () => new NotFoundException('File not found');
 
 @Injectable()
 export class MeetingFilesService {
+  private readonly logger = new Logger(MeetingFilesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly meetings: MeetingsService,
@@ -95,7 +107,7 @@ export class MeetingFilesService {
     });
 
     const upload = await this.storage.presignUpload({
-      key: storageKey,
+      key: uploadKeyFor(meetingId, id),
       contentType: dto.mimeType,
       size: dto.size,
       expiresIn: UPLOAD_TTL[kind],
@@ -105,8 +117,10 @@ export class MeetingFilesService {
   }
 
   /**
-   * Confirms that the object arrived and marks the file uploaded. Idempotent: completing an
-   * uploaded file returns it unchanged. Only the uploader sees their pending file.
+   * Confirms that the upload arrived, copies it to the final key and marks the file uploaded.
+   * Idempotent: completing an uploaded file returns it unchanged, and a retry after a failure
+   * part-way repeats the copy. Only the uploader sees their pending file.
+   * Content checks (a later phase) must read the final key, not the upload key.
    */
   async completeUpload(user: AuthUser, meetingId: string, fileId: string): Promise<MeetingFileDto> {
     await this.meetings.findOneForUser(user, meetingId);
@@ -119,7 +133,8 @@ export class MeetingFilesService {
     if (!file) throw fileNotFound();
     if (file.uploadStatus === 'uploaded') return toFileDto(file);
 
-    const object = await this.storage.head(file.storageKey);
+    const uploadKey = uploadKeyFor(meetingId, file.id);
+    const object = await this.storage.head(uploadKey);
     if (!object || BigInt(object.size) !== file.size) {
       throw new ConflictException({
         code: 'uploadIncomplete',
@@ -127,10 +142,30 @@ export class MeetingFilesService {
       });
     }
 
+    // The policy pins the size, so the copy has it too. Whatever the copy holds is what gets
+    // served from now on; later content checks must read it, not the upload key.
+    try {
+      await this.storage.copy(uploadKey, file.storageKey);
+    } catch (error) {
+      // A concurrent complete may have finished and removed the upload object meanwhile.
+      const current = await this.prisma.meetingFile.findUniqueOrThrow({
+        where: { id: file.id },
+        include: withUploader,
+      });
+      if (current.uploadStatus === 'uploaded') return toFileDto(current);
+      throw error;
+    }
+
     // Conditional update: a concurrent complete must not flip the row twice.
     await this.prisma.meetingFile.updateMany({
       where: { id: file.id, uploadStatus: 'pending' },
       data: { uploadStatus: 'uploaded', uploadedAt: new Date() },
+    });
+
+    // Best effort: a leftover upload object is never served, and meeting deletion removes the
+    // whole `meetings/{id}/` prefix.
+    await this.storage.delete([uploadKey]).catch((error: unknown) => {
+      this.logger.warn(`Could not delete upload object ${uploadKey}: ${String(error)}`);
     });
 
     const uploaded = await this.prisma.meetingFile.findUniqueOrThrow({

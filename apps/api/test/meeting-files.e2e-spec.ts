@@ -74,8 +74,12 @@ describe('Meeting files (e2e)', () => {
       .send(body);
   }
 
-  /** The whole happy path for one user; returns the completed file. */
-  async function uploadFile(token: string, name: string, bytes: Buffer): Promise<FileBody> {
+  /** The whole happy path for one user; returns the completed file and the upload it used. */
+  async function uploadFile(
+    token: string,
+    name: string,
+    bytes: Buffer,
+  ): Promise<{ file: FileBody; upload: StartedUpload['upload'] }> {
     const started = (
       await startUpload(token, { name, size: bytes.length, mimeType: 'application/pdf' }).expect(
         201,
@@ -89,7 +93,17 @@ describe('Meeting files (e2e)', () => {
       .post(`/meetings/${meetingId}/files/${started.file.id}/complete`)
       .set(auth(token))
       .expect(200);
-    return completed.body as FileBody;
+    return { file: completed.body as FileBody, upload: started.upload };
+  }
+
+  async function downloadBytes(token: string, fileId: string): Promise<Uint8Array> {
+    const download = await request(app.getHttpServer())
+      .get(`/meetings/${meetingId}/files/${fileId}/download`)
+      .set(auth(token))
+      .expect(200);
+    const res = await fetch((download.body as { url: string }).url);
+    expect(res.status).toBe(200);
+    return new Uint8Array(await res.arrayBuffer());
   }
 
   beforeAll(async () => {
@@ -117,7 +131,11 @@ describe('Meeting files (e2e)', () => {
 
   afterAll(async () => {
     // Objects first: the DB cascade does not reach the storage.
-    if (meetingId) await storage.deletePrefix(`meetings/${meetingId}/`);
+    const meetings = await prisma.meeting.findMany({
+      where: { owner: { email: { in: emails } } },
+      select: { id: true },
+    });
+    for (const { id } of meetings) await storage.deletePrefix(`meetings/${id}/`);
     await prisma.meeting.deleteMany({ where: { owner: { email: { in: emails } } } });
     await prisma.user.deleteMany({ where: { email: { in: emails } } });
     await app.close();
@@ -131,7 +149,7 @@ describe('Meeting files (e2e)', () => {
     async (_role, token, name) => {
       const bytes = makePdf(5 * 1024 * 1024);
 
-      const file = await uploadFile(token(), name, bytes);
+      const { file } = await uploadFile(token(), name, bytes);
       expect(file).toMatchObject({
         meetingId,
         name,
@@ -175,6 +193,71 @@ describe('Meeting files (e2e)', () => {
         .expect(200);
       const uploaders = (res.body as FileBody[]).map((f) => f.uploader.email).sort();
       expect(uploaders).toEqual([ownerEmail, participantEmail].sort());
+    }
+  });
+
+  it('cannot replace a completed file by re-using its upload policy', async () => {
+    const original = makePdf(4096);
+    const { file, upload } = await uploadFile(participantToken, 'contract.pdf', original);
+
+    // The policy is still valid, so storage accepts the bytes, but only into the upload key.
+    const replaced = await uploadToStorage(upload, makePdf(4096), 'application/pdf');
+    expect(replaced.status).toBe(204);
+
+    expect(sha256(await downloadBytes(ownerToken, file.id))).toBe(sha256(original));
+  });
+
+  it('allows a browser upload from the web origin (CORS preflight)', async () => {
+    const started = (
+      await startUpload(ownerToken, {
+        name: 'cors.pdf',
+        size: 10,
+        mimeType: 'application/pdf',
+      }).expect(201)
+    ).body as StartedUpload;
+    const origin = process.env.WEB_ORIGIN ?? 'http://localhost:3000';
+
+    // An XHR with upload progress listeners is preflighted; Node's fetch never is, so send it.
+    const res = await fetch(started.upload.url, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: origin,
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type',
+      },
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.headers.get('access-control-allow-origin')).toBe(origin);
+    expect(res.headers.get('access-control-allow-methods')).toContain('POST');
+  });
+
+  it('returns 404 when completing a file through another meeting', async () => {
+    const other = await request(app.getHttpServer())
+      .post('/meetings')
+      .set(auth(ownerToken))
+      .send({ title: 'Other', date: '2027-02-01T10:00:00.000Z', participants: [] })
+      .expect(201);
+    const otherId = (other.body as { id: string }).id;
+    const started = (
+      await startUpload(ownerToken, {
+        name: 'a.pdf',
+        size: 10,
+        mimeType: 'application/pdf',
+      }).expect(201)
+    ).body as StartedUpload;
+    expect((await uploadToStorage(started.upload, makePdf(10), 'application/pdf')).status).toBe(
+      204,
+    );
+
+    for (const path of [
+      `/meetings/${otherId}/files/${started.file.id}/complete`,
+      `/meetings/${otherId}/files/${started.file.id}/download`,
+    ]) {
+      const req = request(app.getHttpServer());
+      await (path.endsWith('complete') ? req.post(path) : req.get(path))
+        .set(auth(ownerToken))
+        .expect(404);
     }
   });
 
@@ -226,7 +309,7 @@ describe('Meeting files (e2e)', () => {
     let fileId: string;
 
     beforeAll(async () => {
-      const file = await uploadFile(ownerToken, 'secret.pdf', makePdf(1024));
+      const { file } = await uploadFile(ownerToken, 'secret.pdf', makePdf(1024));
       fileId = file.id;
     });
 

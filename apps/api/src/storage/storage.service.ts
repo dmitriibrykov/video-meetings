@@ -1,6 +1,7 @@
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  CopyObjectCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
   HeadObjectCommand,
@@ -93,7 +94,11 @@ export class StorageService implements OnModuleDestroy {
     return { url, fields };
   }
 
-  /** A presigned GET whose response carries the original file name and MIME type. */
+  /**
+   * A presigned GET whose response carries the original file name and MIME type.
+   * `inline` lets the browser render the response: only use it for allowlisted, safe types
+   * (never text/html or image/svg+xml), since `contentType` is sent back as given.
+   */
   presignDownload(
     key: string,
     params: { fileName: string; contentType: string; inline?: boolean; expiresIn: number },
@@ -122,6 +127,20 @@ export class StorageService implements OnModuleDestroy {
       if (error instanceof NotFound || isStatus(error, 404)) return null;
       throw error;
     }
+  }
+
+  /**
+   * Server-side copy within the bucket (no bytes pass through the api). Up to 5 GB in one request,
+   * which covers the 2 GB recording limit.
+   */
+  async copy(sourceKey: string, destinationKey: string): Promise<void> {
+    await this.client.send(
+      new CopyObjectCommand({
+        Bucket: this.bucket,
+        Key: destinationKey,
+        CopySource: `${this.bucket}/${encodeURI(sourceKey)}`,
+      }),
+    );
   }
 
   /** Reads up to `length` bytes from the start of the object (a ranged GET). */
