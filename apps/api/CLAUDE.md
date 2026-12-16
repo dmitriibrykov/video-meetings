@@ -50,3 +50,7 @@ npm run prisma:studio -w api    # browse the data
 - The `@nestjs/observe` telemetry and `@nestjs/mau` from the template were removed on purpose — do not bring them back unless asked.
 - Before adding a third-party library, check whether Nest has a first-party package for it (list in `AGENTS.md`). For video meetings, `@nestjs/websockets` (WebRTC signaling) and `@nestjs/config` are especially relevant.
 - Cover changed behavior with focused unit tests; add e2e tests only when the task requires them.
+
+## Files upload
+
+Use this research for it: @docs/research-meeting-files.md
