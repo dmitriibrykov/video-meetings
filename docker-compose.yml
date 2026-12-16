@@ -27,8 +27,9 @@ services:
     container_name: video-meetings-garage
     restart: unless-stopped
     environment:
-      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?set GARAGE_RPC_SECRET in .env}
-      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:?set GARAGE_ADMIN_TOKEN in .env}
+      # Defaults are the local-only values from .env.example, so an older .env keeps working.
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:-36f5e9b62feb0091e8ab35a93902389e247490a689d0978d840dd5e4be808dbb}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:-29b7e36a976cf0080fc8aa6948442d1a1dcc35670784402f}
     ports:
       - '${S3_PORT:-3900}:3900' # S3 API
       - '${GARAGE_ADMIN_PORT:-3903}:3903' # admin API (setup script only)

@@ -26,12 +26,25 @@ const accessKeyId = required('S3_ACCESS_KEY_ID');
 const secretAccessKey = required('S3_SECRET_ACCESS_KEY');
 const webOrigin = required('WEB_ORIGIN');
 
+class AuthError extends Error {}
+
+function checkAuth(res: Response): void {
+  if (res.status === 401 || res.status === 403) {
+    throw new AuthError(
+      `Garage admin API rejected GARAGE_ADMIN_TOKEN (${res.status}). It must match the token ` +
+        'the garage container was started with; after changing it, recreate the container: ' +
+        'docker compose up -d --force-recreate garage',
+    );
+  }
+}
+
 async function admin<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${adminUrl}/v2/${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  checkAuth(res);
   if (!res.ok) {
     throw new Error(`Garage admin ${path} failed: ${res.status} ${await res.text()}`);
   }
@@ -43,6 +56,7 @@ async function adminFind<T>(path: string): Promise<T | null> {
   const res = await fetch(`${adminUrl}/v2/${path}`, {
     headers: { Authorization: `Bearer ${adminToken}` },
   });
+  checkAuth(res);
   if (res.status === 404 || res.status === 400) return null;
   if (!res.ok) throw new Error(`Garage admin ${path} failed: ${res.status} ${await res.text()}`);
   return (await res.json()) as T;
@@ -53,7 +67,9 @@ async function waitForAdmin(): Promise<void> {
     try {
       await admin('GetClusterStatus');
       return;
-    } catch {
+    } catch (error) {
+      // A wrong token will not fix itself by waiting.
+      if (error instanceof AuthError) throw error;
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }
@@ -76,8 +92,20 @@ async function ensureLayout(): Promise<void> {
 }
 
 async function ensureKey(): Promise<void> {
-  const existing = await adminFind(`GetKeyInfo?id=${encodeURIComponent(accessKeyId)}`);
-  if (existing) return;
+  const existing = await adminFind<{ secretAccessKey?: string }>(
+    `GetKeyInfo?id=${encodeURIComponent(accessKeyId)}&showSecretKey=true`,
+  );
+  if (existing?.secretAccessKey === secretAccessKey) return;
+  if (existing) {
+    // Garage never re-imports a key id, even after deleting it, so the secret cannot be changed
+    // in place. Fail clearly instead of letting the api hit SignatureDoesNotMatch later.
+    throw new Error(
+      `S3_SECRET_ACCESS_KEY does not match the secret Garage has for ${accessKeyId}. ` +
+        'Restore the previous secret, or set a new key pair in .env ' +
+        '(S3_ACCESS_KEY_ID=GK$(openssl rand -hex 12), S3_SECRET_ACCESS_KEY=$(openssl rand -hex 32)) ' +
+        'and run this script again.',
+    );
+  }
   await admin('ImportKey', { accessKeyId, secretAccessKey, name: 'video-meetings-api' });
   console.log(`Garage: access key ${accessKeyId} imported`);
 }
@@ -90,6 +118,8 @@ async function ensureBucket(): Promise<void> {
     info = await admin<{ id: string }>('CreateBucket', { globalAlias: bucket });
     console.log(`Garage: bucket ${bucket} created`);
   }
+  // `owner` lets this key set the bucket CORS below. Fine for local development; in production,
+  // configure the bucket with a separate admin key and give the api only read and write.
   await admin('AllowBucketKey', {
     bucketId: info.id,
     accessKeyId,
