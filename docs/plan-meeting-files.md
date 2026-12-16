@@ -5,7 +5,7 @@
 
 Decisions this plan relies on:
 
-- **Storage:** S3-compatible, with MinIO in `docker-compose.yml` locally. Browsers upload and download directly with short-lived presigned URLs. The api creates the URLs, and the web server passes them to the browser. Large files never go through Next/Nest, and the access token stays on the server.
+- **Storage:** S3-compatible, with Garage v2.3 in `docker-compose.yml` locally (MinIO community images are no longer published). Browsers upload directly with a presigned POST whose policy pins the key, type and exact size, and download with short-lived presigned URLs. The api creates the URLs, and the web server passes them to the browser. Large files never go through Next/Nest, and the access token stays on the server.
 - **Size limits:** documents up to 100 MB, recordings up to 2 GB.
 
 ## Implementation phases
@@ -17,11 +17,11 @@ Decisions this plan relies on:
 
 **Tasks:**
 
-- [ ] Add MinIO to `docker-compose.yml`: a service, a volume, a bucket created on startup, and CORS that allows PUT/GET from the web origin. Add the `S3_*` variables (internal endpoint, public endpoint, bucket, keys) to `.env.example` and to the Zod env schema.
-- [ ] Add a `MeetingFile` Prisma model and migration, with `onDelete: Cascade` from `Meeting`. Fields: meeting, uploader (`User`), original name, MIME type, size, storage key, kind, upload status, preview state and timestamps.
-- [ ] Add a `StorageModule` with a `StorageService` that wraps the S3 client: presigned upload, presigned download (`Content-Disposition` with the original file name), object metadata (HEAD), first-bytes read and delete.
-- [ ] Add a `MeetingFilesModule` behind `JwtAuthGuard`, using the meetings visibility rule (404 when the meeting isn't visible). Endpoints: `POST /meetings/:id/files` creates the record and returns the presigned upload; `POST …/files/:fileId/complete` checks that the object exists and marks it uploaded; `GET …/files` lists uploaded files with the uploader's email; `GET …/files/:fileId/download` returns a presigned URL.
-- [ ] Add unit tests for the service and controller (owner, participant, outsider → 404), plus one e2e test of the whole flow against Postgres + MinIO. Update `apps/api/CLAUDE.md` and the root `CLAUDE.md` (MinIO, env, modules).
+- [x] Add Garage to `docker-compose.yml`: a service, volumes, and an idempotent setup script (run by `db:up`) that creates the bucket and CORS allowing POST/GET from the web origin. Add the `S3_*` variables (internal endpoint, public endpoint, bucket, keys) to `.env.example` and to the Zod env schema.
+- [x] Add a `MeetingFile` Prisma model and migration, with `onDelete: Cascade` from `Meeting`. Fields: meeting, uploader (`User`), original name, MIME type, size, storage key, kind, upload status, preview state and timestamps.
+- [x] Add a `StorageModule` with a `StorageService` that wraps the S3 client: presigned upload (POST policy), presigned download (`Content-Disposition` with the original file name), object metadata (HEAD), first-bytes read and delete.
+- [x] Add a `MeetingFilesModule` behind `JwtAuthGuard`, using the meetings visibility rule (404 when the meeting isn't visible). Endpoints: `POST /meetings/:id/files` creates the record and returns the presigned upload; `POST …/files/:fileId/complete` checks that the object exists and marks it uploaded; `GET …/files` lists uploaded files with the uploader's email; `GET …/files/:fileId/download` returns a presigned URL.
+- [x] Add unit tests for the service and controller (owner, participant, outsider → 404), plus one e2e test of the whole flow against Postgres + Garage. Update `apps/api/CLAUDE.md` and the root `CLAUDE.md` (Garage, env, modules).
 
 **When ready:** With `npm run db:up`, a script or e2e test signs in as the owner and as a participant, uploads a 5 MB PDF through the presigned URL, sees it in `GET /meetings/:id/files`, and downloads exactly the same bytes (matching checksum) with the original file name. A third user gets 404 on every endpoint. Lint, typecheck, tests and format:check pass.
 
@@ -47,13 +47,13 @@ Decisions this plan relies on:
 
 **Tasks:**
 
-- [ ] Define the two kinds, with allowed MIME types and limits: documents (PDF, PNG, JPEG, WebP, TXT, MD, DOCX, PPTX, XLSX) up to 100 MB, recordings (MP4, WebM, MP3, M4A, WAV) up to 2 GB. Reject an unsupported type or size when the upload is requested. Make the presigned upload enforce the size, e.g. a POST policy with `content-length-range`.
+- [ ] Define the two kinds, with allowed MIME types and limits: documents (PDF, PNG, JPEG, WebP, TXT, MD, DOCX, PPTX, XLSX) up to 100 MB, recordings (MP4, WebM, MP3, M4A, WAV) up to 2 GB. Reject an unsupported type or size when the upload is requested. The presigned POST already enforces the exact declared size (`content-length-range`) since Phase 1.
 - [ ] When an upload completes, read the object's real size and first bytes, and detect the type from the content (magic bytes). On a mismatch or limit breach, delete the object and the record and return an error code the web can translate.
 - [ ] Clean up abandoned uploads: records that never complete are removed together with their objects after a timeout.
 - [ ] Add `DELETE /meetings/:id/files/:fileId`: allowed for the uploader or the meeting owner (403 for other participants, 404 for outsiders). It removes the record and the object, and the download URLs for that file return 404 afterwards. Add a service method that removes all of a meeting's objects, to be used by a future meeting deletion together with the DB cascade.
 - [ ] Add unit tests for type detection, limits, cleanup and delete permissions, and e2e tests for a 101 MB PDF, an over-limit recording and an `.exe` renamed to `.pdf`: none of them leaves a record or an object.
 
-**When ready:** The API tests show that over-limit and spoofed files are rejected with stable error codes and leave nothing in Postgres or MinIO. The uploader and the owner can delete, another participant gets 403 and an outsider gets 404. A deleted file's object is gone.
+**When ready:** The API tests show that over-limit and spoofed files are rejected with stable error codes and leave nothing in Postgres or the S3 storage. The uploader and the owner can delete, another participant gets 403 and an outsider gets 404. A deleted file's object is gone.
 
 ### Phase 4: Validation errors, delete, drag-and-drop and accessibility in the UI
 

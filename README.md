@@ -7,19 +7,21 @@ Monorepo on npm workspaces.
 | `apps/web` | Next.js 16 | 3000 |
 | `apps/api` | NestJS 12  | 4000 |
 
-Requirements: Node >= 22, npm >= 11 (npm 10 fails to install NestJS 12 deps), Docker with Compose v2 (for the database).
+Requirements: Node >= 22, npm >= 11 (npm 10 fails to install NestJS 12 deps), Docker with Compose v2 (for the database and file storage).
 
-## Database
+## Database and file storage
 
-PostgreSQL 18 runs in Docker via `docker-compose.yml` at the root:
+PostgreSQL 18 and [Garage](https://garagehq.deuxfleurs.fr/) (S3-compatible storage for meeting files) run in Docker via `docker-compose.yml` at the root:
 
 ```bash
-cp .env.example .env   # then set JWT_SECRET to a random value
-npm run db:up          # start Postgres and wait until it is healthy
+cp .env.example .env   # then set JWT_SECRET, GARAGE_* and S3_* secrets (commands in the file)
+npm run db:up          # start Postgres + Garage, wait until healthy, create the bucket
 npm run db:migrate     # create the tables (Prisma migrations of the api)
 ```
 
 Defaults: `postgres:postgres@localhost:5432/video_meetings`. The api reads `DATABASE_URL`, `JWT_SECRET` and `JWT_EXPIRES_IN` from the same `.env` and refuses to start without them. Data persists in the `postgres-data` volume; `docker compose down -v` wipes it.
+
+Garage serves the S3 API on `localhost:3900`. `db:up` runs `npm run storage:setup -w api`, which (idempotently) applies the cluster layout, imports the `S3_ACCESS_KEY_ID` key, creates the `S3_BUCKET` bucket and allows browser uploads from `WEB_ORIGIN`. Files persist in the `garage-meta` / `garage-data` volumes.
 
 The web app reads its own env from `apps/web/` (see `apps/web/.env.example`): `API_URL` points it at the api (default `http://localhost:4000`). Pages: home (signed-in users only) at `http://localhost:3000/`, sign-in at `/auth/login`, sign-up at `/auth/register`.
 
@@ -36,8 +38,8 @@ The web app reads its own env from `apps/web/` (see `apps/web/.env.example`): `A
 | `npm run typecheck`                       | `tsc --noEmit` in both apps           |
 | `npm run test`                            | Vitest (api)                          |
 | `npm run format` / `npm run format:check` | Prettier for the whole repo           |
-| `npm run db:up` / `npm run db:down`       | Start / stop Postgres (Docker)        |
-| `npm run db:logs`                         | Follow Postgres logs                  |
+| `npm run db:up` / `npm run db:down`       | Start / stop Postgres + Garage        |
+| `npm run db:logs`                         | Follow Postgres and Garage logs       |
 | `npm run db:psql`                         | Open `psql` in the Postgres container |
 | `npm run db:migrate`                      | Apply pending Prisma migrations (api) |
 

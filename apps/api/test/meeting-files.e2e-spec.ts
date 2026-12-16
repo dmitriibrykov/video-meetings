@@ -1,0 +1,275 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { App } from 'supertest/types.js';
+import { AppModule } from '../src/app.module.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+import { StorageService } from '../src/storage/storage.service.js';
+
+interface FileBody {
+  id: string;
+  meetingId: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  kind: string;
+  uploader: { id: string; email: string };
+  uploadedAt: string | null;
+}
+
+interface StartedUpload {
+  file: FileBody;
+  upload: { url: string; fields: Record<string, string> };
+}
+
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+/** A 5 MB "PDF": real header, random body. Phase 1 does not check the content. */
+function makePdf(size: number): Buffer {
+  const bytes = randomBytes(size);
+  bytes.write('%PDF-1.7\n', 0, 'latin1');
+  return bytes;
+}
+
+/** Sends the file the way a browser does: a multipart POST with the policy fields, file last. */
+async function uploadToStorage(upload: StartedUpload['upload'], bytes: Buffer, type: string) {
+  const form = new FormData();
+  for (const [name, value] of Object.entries(upload.fields)) form.append(name, value);
+  form.append('file', new Blob([new Uint8Array(bytes)], { type }));
+  return fetch(upload.url, { method: 'POST', body: form });
+}
+
+// Runs against the real database (DATABASE_URL) and the S3 server (S3_*): npm run db:up first.
+describe('Meeting files (e2e)', () => {
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+  let storage: StorageService;
+
+  const runId = randomUUID();
+  const ownerEmail = `e2e-files-owner-${runId}@example.com`;
+  const participantEmail = `e2e-files-participant-${runId}@example.com`;
+  const outsiderEmail = `e2e-files-outsider-${runId}@example.com`;
+  const emails = [ownerEmail, participantEmail, outsiderEmail];
+  const password = 'password123';
+  let ownerToken: string;
+  let participantToken: string;
+  let outsiderToken: string;
+  let meetingId: string;
+
+  const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+  async function register(email: string): Promise<string> {
+    const res = await request(app.getHttpServer())
+      .post('/auth/register')
+      .send({ email, password })
+      .expect(201);
+    return (res.body as { accessToken: string }).accessToken;
+  }
+
+  function startUpload(token: string, body: object) {
+    return request(app.getHttpServer())
+      .post(`/meetings/${meetingId}/files`)
+      .set(auth(token))
+      .send(body);
+  }
+
+  /** The whole happy path for one user; returns the completed file. */
+  async function uploadFile(token: string, name: string, bytes: Buffer): Promise<FileBody> {
+    const started = (
+      await startUpload(token, { name, size: bytes.length, mimeType: 'application/pdf' }).expect(
+        201,
+      )
+    ).body as StartedUpload;
+
+    const stored = await uploadToStorage(started.upload, bytes, 'application/pdf');
+    expect(stored.status).toBe(204);
+
+    const completed = await request(app.getHttpServer())
+      .post(`/meetings/${meetingId}/files/${started.file.id}/complete`)
+      .set(auth(token))
+      .expect(200);
+    return completed.body as FileBody;
+  }
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+    prisma = app.get(PrismaService);
+    storage = app.get(StorageService);
+
+    ownerToken = await register(ownerEmail);
+    participantToken = await register(participantEmail);
+    outsiderToken = await register(outsiderEmail);
+
+    const meeting = await request(app.getHttpServer())
+      .post('/meetings')
+      .set(auth(ownerToken))
+      .send({
+        title: 'Files e2e',
+        date: '2027-01-15T10:00:00.000Z',
+        participants: [participantEmail],
+      })
+      .expect(201);
+    meetingId = (meeting.body as { id: string }).id;
+  });
+
+  afterAll(async () => {
+    // Objects first: the DB cascade does not reach the storage.
+    if (meetingId) await storage.deletePrefix(`meetings/${meetingId}/`);
+    await prisma.meeting.deleteMany({ where: { owner: { email: { in: emails } } } });
+    await prisma.user.deleteMany({ where: { email: { in: emails } } });
+    await app.close();
+  });
+
+  it.each([
+    ['owner', () => ownerToken, 'Отчёт владельца.pdf'],
+    ['participant', () => participantToken, 'participant notes.pdf'],
+  ])(
+    'the %s uploads a 5 MB PDF, sees it in the list and downloads the same bytes',
+    async (_role, token, name) => {
+      const bytes = makePdf(5 * 1024 * 1024);
+
+      const file = await uploadFile(token(), name, bytes);
+      expect(file).toMatchObject({
+        meetingId,
+        name,
+        mimeType: 'application/pdf',
+        size: bytes.length,
+        kind: 'document',
+      });
+      expect(file.uploadedAt).toEqual(expect.any(String));
+
+      const stored = await prisma.meetingFile.findUniqueOrThrow({ where: { id: file.id } });
+      expect(stored.uploadStatus).toBe('uploaded');
+      expect(stored.size).toBe(BigInt(bytes.length));
+
+      const list = await request(app.getHttpServer())
+        .get(`/meetings/${meetingId}/files`)
+        .set(auth(token()))
+        .expect(200);
+      const listed = (list.body as FileBody[]).find((f) => f.id === file.id);
+      expect(listed).toEqual(file);
+      expect(listed?.uploader.email).toBe(file.uploader.email);
+
+      const download = await request(app.getHttpServer())
+        .get(`/meetings/${meetingId}/files/${file.id}/download`)
+        .set(auth(token()))
+        .expect(200);
+      const res = await fetch((download.body as { url: string }).url);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toBe('application/pdf');
+      expect(res.headers.get('content-disposition')).toContain(
+        `filename*=UTF-8''${encodeURIComponent(name)}`,
+      );
+      expect(sha256(new Uint8Array(await res.arrayBuffer()))).toBe(sha256(bytes));
+    },
+  );
+
+  it('lists files of both users to each of them', async () => {
+    for (const token of [ownerToken, participantToken]) {
+      const res = await request(app.getHttpServer())
+        .get(`/meetings/${meetingId}/files`)
+        .set(auth(token))
+        .expect(200);
+      const uploaders = (res.body as FileBody[]).map((f) => f.uploader.email).sort();
+      expect(uploaders).toEqual([ownerEmail, participantEmail].sort());
+    }
+  });
+
+  it('rejects a body larger than the declared size at the storage', async () => {
+    const started = (
+      await startUpload(ownerToken, {
+        name: 'big.pdf',
+        size: 1024,
+        mimeType: 'application/pdf',
+      }).expect(201)
+    ).body as StartedUpload;
+
+    const stored = await uploadToStorage(started.upload, makePdf(1025), 'application/pdf');
+    expect(stored.ok).toBe(false);
+
+    const completed = await request(app.getHttpServer())
+      .post(`/meetings/${meetingId}/files/${started.file.id}/complete`)
+      .set(auth(ownerToken))
+      .expect(409);
+    expect(completed.body).toMatchObject({ code: 'uploadIncomplete' });
+  });
+
+  it('does not list or download a file whose upload was never completed', async () => {
+    const started = (
+      await startUpload(ownerToken, {
+        name: 'pending.pdf',
+        size: 10,
+        mimeType: 'application/pdf',
+      }).expect(201)
+    ).body as StartedUpload;
+
+    const list = await request(app.getHttpServer())
+      .get(`/meetings/${meetingId}/files`)
+      .set(auth(ownerToken))
+      .expect(200);
+    expect((list.body as FileBody[]).map((f) => f.id)).not.toContain(started.file.id);
+
+    await request(app.getHttpServer())
+      .get(`/meetings/${meetingId}/files/${started.file.id}/download`)
+      .set(auth(ownerToken))
+      .expect(404);
+  });
+
+  it('returns 400 for invalid upload input', async () => {
+    await startUpload(ownerToken, { name: '', size: 0, mimeType: 'pdf' }).expect(400);
+  });
+
+  describe('an outsider', () => {
+    let fileId: string;
+
+    beforeAll(async () => {
+      const file = await uploadFile(ownerToken, 'secret.pdf', makePdf(1024));
+      fileId = file.id;
+    });
+
+    it.each([
+      ['POST', () => `/meetings/${meetingId}/files`],
+      ['POST', () => `/meetings/${meetingId}/files/${fileId}/complete`],
+      ['GET', () => `/meetings/${meetingId}/files`],
+      ['GET', () => `/meetings/${meetingId}/files/${fileId}/download`],
+    ])('gets 404 for %s %s', async (method, path) => {
+      const server = request(app.getHttpServer());
+      const req =
+        method === 'POST'
+          ? server.post(path()).send({ name: 'x.pdf', size: 10, mimeType: 'application/pdf' })
+          : server.get(path());
+      await req.set(auth(outsiderToken)).expect(404);
+    });
+
+    it('creates nothing when trying to upload', async () => {
+      const outsider = await prisma.user.findUniqueOrThrow({ where: { email: outsiderEmail } });
+      await expect(prisma.meetingFile.count({ where: { uploaderId: outsider.id } })).resolves.toBe(
+        0,
+      );
+    });
+  });
+
+  it.each([
+    ['POST', '/files'],
+    ['GET', '/files'],
+    ['GET', `/files/${randomUUID()}/download`],
+  ])('returns 401 without a token for %s %s', async (method, suffix) => {
+    const path = `/meetings/${randomUUID()}${suffix}`;
+    const server = request(app.getHttpServer());
+    await (method === 'POST' ? server.post(path).send({}) : server.get(path)).expect(401);
+  });
+
+  it('returns 404 for a malformed meeting or file id', async () => {
+    await request(app.getHttpServer())
+      .get('/meetings/not-a-uuid/files')
+      .set(auth(ownerToken))
+      .expect(404);
+    await request(app.getHttpServer())
+      .get(`/meetings/${meetingId}/files/not-a-uuid/download`)
+      .set(auth(ownerToken))
+      .expect(404);
+  });
+});

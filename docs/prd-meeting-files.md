@@ -48,7 +48,7 @@ Meeting owners and participants can attach documents and recordings to a meeting
 
 ## Technical limitations
 
-- **No storage service yet.** The project has only Postgres. File storage needs a new component. Decided: an S3-compatible service, with MinIO in `docker-compose.yml` for local development. It also needs new environment variables and documentation updates (root `CLAUDE.md`, `apps/api/CLAUDE.md`, `.env.example`).
+- **No storage service yet.** The project has only Postgres. File storage needs a new component. Decided: an S3-compatible service, with Garage in `docker-compose.yml` for local development (MinIO community images are no longer published). It also needs new environment variables and documentation updates (root `CLAUDE.md`, `apps/api/CLAUDE.md`, `.env.example`).
 - **Large recordings.** Sending files of several hundred MB through the Next.js server and the Nest API is slow and uses a lot of memory. The solution must handle the recordings size limit without loading a whole file into memory. Server Actions also have a small default body limit.
 - **Auth is a Bearer token in an httpOnly cookie on the web side.** The browser cannot call the API directly with that token. Downloads, previews and recording playback must work without exposing the token to client JavaScript.
 - **Preview generation needs native tools** (e.g. ffmpeg for video frames, a PDF renderer). It increases the local setup and the build requirements, and it can fail. `failed` must be a normal state, not a crash.

@@ -13,6 +13,7 @@ An npm workspaces monorepo: frontend and backend of a video meetings service.
 - Install dependencies from the root only: `npm install`. There is a single `package-lock.json` at the root; `apps/*` must not have their own lock files.
 - Add a package to a specific app: `npm install <pkg> -w web` (or `-w api`). Shared dev tooling (prettier, concurrently) goes into the root `package.json`.
 - **Database**: PostgreSQL 18 in Docker, defined in the root `docker-compose.yml` (service `postgres`, volume `postgres-data`). Credentials and the host port come from the root `.env` (see `.env.example`), with defaults `postgres:postgres@localhost:5432/video_meetings`. The api connects through Prisma using `DATABASE_URL` from the same root `.env`; schema and migrations live in `apps/api/prisma` (see `apps/api/CLAUDE.md`).
+- **Object storage**: [Garage](https://garagehq.deuxfleurs.fr/) v2.3, an S3-compatible server, in the same `docker-compose.yml` (service `garage`, volumes `garage-meta` / `garage-data`, config `docker/garage/garage.toml`). S3 API on `localhost:3900`, admin API on `localhost:3903`. MinIO is not used: its community images are no longer published. The image has no shell, so the cluster layout, the access key, the bucket and its CORS rule (browser uploads from `WEB_ORIGIN`) are created by the idempotent `apps/api/scripts/setup-storage.ts` (`npm run storage:setup -w api`), which `db:up` runs. Secrets and the `S3_*` variables come from the root `.env` (see `.env.example`). Browsers talk to storage only through presigned URLs that the api issues; file bytes never pass through Next or Nest.
 
 ## Commands (from the root)
 
@@ -27,9 +28,9 @@ npm run typecheck        # tsc --noEmit in both
 npm run test             # Vitest (api)
 npm run format           # Prettier on the whole repo
 npm run format:check
-npm run db:up            # start Postgres (Docker) and wait until healthy
-npm run db:down          # stop it (data stays in the volume)
-npm run db:logs          # follow Postgres logs
+npm run db:up            # start Postgres + Garage (Docker), wait until healthy, set up the bucket
+npm run db:down          # stop them (data stays in the volumes)
+npm run db:logs          # follow Postgres and Garage logs
 npm run db:psql          # psql inside the container
 npm run db:migrate       # apply pending Prisma migrations of the api
 ```

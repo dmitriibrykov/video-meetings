@@ -1,0 +1,306 @@
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { MeetingsService } from '../meetings/meetings.service.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { StorageService } from '../storage/storage.service.js';
+import { MeetingFilesService, kindFor, storageKeyFor, toFileDto } from './meeting-files.service.js';
+
+const alice = { id: '11111111-1111-4111-8111-111111111111', email: 'alice@example.com' };
+const bob = { id: '44444444-4444-4444-8444-444444444444', email: 'bob@example.com' };
+const carol = { id: '55555555-5555-4555-8555-555555555555', email: 'carol@example.com' };
+const meetingId = '22222222-2222-4222-8222-222222222222';
+const fileId = '33333333-3333-4333-8333-333333333333';
+
+const meeting = {
+  id: meetingId,
+  title: 'Sprint planning',
+  date: new Date('2027-01-15T10:00:00.000Z'),
+  participants: [bob.email],
+  ownerId: alice.id,
+  createdAt: new Date('2026-12-11T09:00:00.000Z'),
+  updatedAt: new Date('2026-12-11T09:00:00.000Z'),
+};
+
+const pendingFile = {
+  id: fileId,
+  meetingId,
+  uploaderId: bob.id,
+  uploader: { id: bob.id, email: bob.email },
+  originalName: 'Отчёт.pdf',
+  mimeType: 'application/pdf',
+  size: 5_000_000n,
+  storageKey: storageKeyFor(meetingId, fileId),
+  kind: 'document' as const,
+  uploadStatus: 'pending' as const,
+  uploadedAt: null,
+  previewState: 'pending' as const,
+  previewKey: null,
+  previewAttempts: 0,
+  previewLeaseUntil: null,
+  createdAt: new Date('2026-12-16T10:00:00.000Z'),
+  updatedAt: new Date('2026-12-16T10:00:00.000Z'),
+};
+
+const uploadedFile = {
+  ...pendingFile,
+  uploadStatus: 'uploaded' as const,
+  uploadedAt: new Date('2026-12-16T10:01:00.000Z'),
+};
+
+describe('MeetingFilesService', () => {
+  let service: MeetingFilesService;
+
+  const prisma = {
+    meetingFile: {
+      create: vi.fn(),
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
+      updateMany: vi.fn(),
+    },
+  };
+  const meetings = { findOneForUser: vi.fn() };
+  const storage = { presignUpload: vi.fn(), presignDownload: vi.fn(), head: vi.fn() };
+
+  /** The meetings visibility rule: owner and participants see it, everyone else gets 404. */
+  function meetingVisibleTo(...users: { id: string }[]) {
+    meetings.findOneForUser.mockImplementation((user: { id: string }) =>
+      users.some((u) => u.id === user.id)
+        ? Promise.resolve(meeting)
+        : Promise.reject(new NotFoundException('Meeting not found')),
+    );
+  }
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    meetingVisibleTo(alice, bob);
+
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        MeetingFilesService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: MeetingsService, useValue: meetings },
+        { provide: StorageService, useValue: storage },
+      ],
+    }).compile();
+
+    service = moduleRef.get(MeetingFilesService);
+  });
+
+  describe('helpers', () => {
+    it.each([
+      ['video/mp4', 'recording'],
+      ['audio/mpeg', 'recording'],
+      ['application/pdf', 'document'],
+      ['image/png', 'document'],
+    ])('kindFor(%s) is %s', (mime, kind) => {
+      expect(kindFor(mime)).toBe(kind);
+    });
+
+    it('lays out keys under the meeting prefix', () => {
+      expect(storageKeyFor('m', 'f')).toBe('meetings/m/files/f');
+    });
+
+    it('maps a row to a DTO with a numeric size', () => {
+      expect(toFileDto(uploadedFile)).toEqual({
+        id: fileId,
+        meetingId,
+        name: 'Отчёт.pdf',
+        mimeType: 'application/pdf',
+        size: 5_000_000,
+        kind: 'document',
+        previewState: 'pending',
+        uploader: { id: bob.id, email: bob.email },
+        uploadedAt: uploadedFile.uploadedAt,
+        createdAt: uploadedFile.createdAt,
+      });
+    });
+  });
+
+  describe('startUpload', () => {
+    const dto = { name: 'Отчёт.pdf', size: 5_000_000, mimeType: 'application/pdf' };
+    const upload = { url: 'http://s3/meeting-files', fields: { key: 'k' } };
+
+    it.each([
+      ['owner', alice],
+      ['participant', bob],
+    ])('lets the %s start an upload', async (_role, user) => {
+      prisma.meetingFile.create.mockImplementation(({ data }: { data: typeof pendingFile }) =>
+        Promise.resolve({ ...pendingFile, ...data, uploader: user }),
+      );
+      storage.presignUpload.mockResolvedValue(upload);
+
+      const result = await service.startUpload(user, meetingId, dto);
+
+      const [[{ data }]] = prisma.meetingFile.create.mock.calls as [[{ data: typeof pendingFile }]];
+      expect(data).toMatchObject({
+        meetingId,
+        uploaderId: user.id,
+        originalName: 'Отчёт.pdf',
+        mimeType: 'application/pdf',
+        size: 5_000_000n,
+        kind: 'document',
+        storageKey: `meetings/${meetingId}/files/${data.id}`,
+      });
+      expect(storage.presignUpload).toHaveBeenCalledWith({
+        key: data.storageKey,
+        contentType: 'application/pdf',
+        size: 5_000_000,
+        expiresIn: 900,
+      });
+      expect(result).toEqual({
+        file: expect.objectContaining({ id: data.id, size: 5_000_000 }) as unknown,
+        upload,
+      });
+    });
+
+    it('gives recordings a longer upload window', async () => {
+      prisma.meetingFile.create.mockResolvedValue({ ...pendingFile, kind: 'recording' });
+      storage.presignUpload.mockResolvedValue(upload);
+
+      await service.startUpload(alice, meetingId, { ...dto, mimeType: 'video/mp4' });
+
+      expect(storage.presignUpload).toHaveBeenCalledWith(
+        expect.objectContaining({ contentType: 'video/mp4', expiresIn: 3600 }),
+      );
+    });
+
+    it('returns 404 to an outsider without creating anything', async () => {
+      await expect(service.startUpload(carol, meetingId, dto)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prisma.meetingFile.create).not.toHaveBeenCalled();
+      expect(storage.presignUpload).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('completeUpload', () => {
+    it('marks the file uploaded when the object has the declared size', async () => {
+      prisma.meetingFile.findFirst.mockResolvedValue(pendingFile);
+      storage.head.mockResolvedValue({ size: 5_000_000, contentType: 'application/pdf' });
+      prisma.meetingFile.updateMany.mockResolvedValue({ count: 1 });
+      prisma.meetingFile.findUniqueOrThrow.mockResolvedValue(uploadedFile);
+
+      const result = await service.completeUpload(bob, meetingId, fileId);
+
+      expect(prisma.meetingFile.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: fileId, meetingId, uploaderId: bob.id } }),
+      );
+      expect(storage.head).toHaveBeenCalledWith(pendingFile.storageKey);
+      expect(prisma.meetingFile.updateMany).toHaveBeenCalledWith({
+        where: { id: fileId, uploadStatus: 'pending' },
+        data: { uploadStatus: 'uploaded', uploadedAt: expect.any(Date) as unknown },
+      });
+      expect(result).toEqual(toFileDto(uploadedFile));
+    });
+
+    it('is idempotent for an already uploaded file', async () => {
+      prisma.meetingFile.findFirst.mockResolvedValue(uploadedFile);
+
+      await expect(service.completeUpload(bob, meetingId, fileId)).resolves.toEqual(
+        toFileDto(uploadedFile),
+      );
+      expect(storage.head).not.toHaveBeenCalled();
+      expect(prisma.meetingFile.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['missing', null],
+      ['of another size', { size: 4_999_999, contentType: 'application/pdf' }],
+    ])('returns 409 uploadIncomplete when the object is %s', async (_case, object) => {
+      prisma.meetingFile.findFirst.mockResolvedValue(pendingFile);
+      storage.head.mockResolvedValue(object);
+
+      const error = await service.completeUpload(bob, meetingId, fileId).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'uploadIncomplete',
+      });
+      expect(prisma.meetingFile.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 when the file is not the user’s pending upload', async () => {
+      prisma.meetingFile.findFirst.mockResolvedValue(null);
+
+      await expect(service.completeUpload(alice, meetingId, fileId)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('returns 404 for a malformed file id without querying', async () => {
+      await expect(service.completeUpload(bob, meetingId, 'nope')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prisma.meetingFile.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 to an outsider', async () => {
+      await expect(service.completeUpload(carol, meetingId, fileId)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prisma.meetingFile.findFirst).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('list', () => {
+    it.each([
+      ['owner', alice],
+      ['participant', bob],
+    ])('returns uploaded files, newest first, to the %s', async (_role, user) => {
+      prisma.meetingFile.findMany.mockResolvedValue([uploadedFile]);
+
+      const result = await service.list(user, meetingId);
+
+      expect(prisma.meetingFile.findMany).toHaveBeenCalledWith({
+        where: { meetingId, uploadStatus: 'uploaded' },
+        include: { uploader: { select: { id: true, email: true } } },
+        orderBy: { uploadedAt: 'desc' },
+      });
+      expect(result).toEqual([toFileDto(uploadedFile)]);
+    });
+
+    it('returns 404 to an outsider', async () => {
+      await expect(service.list(carol, meetingId)).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.meetingFile.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('downloadUrl', () => {
+    it.each([
+      ['owner', alice],
+      ['participant', bob],
+    ])('returns a presigned URL with the original name to the %s', async (_role, user) => {
+      prisma.meetingFile.findFirst.mockResolvedValue(uploadedFile);
+      storage.presignDownload.mockResolvedValue('http://s3/signed');
+
+      await expect(service.downloadUrl(user, meetingId, fileId)).resolves.toEqual({
+        url: 'http://s3/signed',
+      });
+      expect(prisma.meetingFile.findFirst).toHaveBeenCalledWith({
+        where: { id: fileId, meetingId, uploadStatus: 'uploaded' },
+      });
+      expect(storage.presignDownload).toHaveBeenCalledWith(uploadedFile.storageKey, {
+        fileName: 'Отчёт.pdf',
+        contentType: 'application/pdf',
+        expiresIn: 300,
+      });
+    });
+
+    it('returns 404 for a file that is missing or not uploaded yet', async () => {
+      prisma.meetingFile.findFirst.mockResolvedValue(null);
+
+      await expect(service.downloadUrl(alice, meetingId, fileId)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(storage.presignDownload).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 to an outsider', async () => {
+      await expect(service.downloadUrl(carol, meetingId, fileId)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prisma.meetingFile.findFirst).not.toHaveBeenCalled();
+    });
+  });
+});
