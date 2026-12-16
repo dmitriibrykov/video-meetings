@@ -68,13 +68,16 @@ model MeetingFile {
   id                String          @id @default(uuid()) @db.Uuid
   meetingId         String          @map("meeting_id") @db.Uuid
   meeting           Meeting         @relation(fields: [meetingId], references: [id], onDelete: Cascade)
-  /// Restrict: a cascade would drop rows but leave their objects in storage.
+  /// Restrict: a user who uploaded to someone else's meeting cannot be deleted until their files
+  /// are handled (a cascade would drop rows but leave the objects in storage). Note that deleting a
+  /// user still cascades to the meetings they own and, through them, to those meetings' files.
   uploaderId        String          @map("uploader_id") @db.Uuid
   uploader          User            @relation(fields: [uploaderId], references: [id], onDelete: Restrict)
   originalName      String          @map("original_name")
   mimeType          String          @map("mime_type")
   /// BigInt: recordings up to 2 GB do not fit in int4.
   size              BigInt
+  /// Final object key (`meetings/{meetingId}/files/{id}`). Uploads land in `…/uploads/{id}` first.
   storageKey        String          @unique @map("storage_key")
   kind              MeetingFileKind
   uploadStatus      UploadStatus    @default(pending) @map("upload_status")
@@ -86,9 +89,13 @@ model MeetingFile {
   createdAt         DateTime        @default(now()) @map("created_at")
   updatedAt         DateTime        @updatedAt @map("updated_at")
 
-  @@index([meetingId, uploadStatus, createdAt])
+  /// File list: uploaded files of a meeting, newest first.
+  @@index([meetingId, uploadStatus, uploadedAt])
+  /// Abandoned-upload cleanup: pending rows older than the upload window.
   @@index([uploadStatus, createdAt])
-  @@index([previewState, previewLeaseUntil])
+  /// Preview worker: every row starts with previewState = pending, so it must also filter on
+  /// uploadStatus = uploaded.
+  @@index([uploadStatus, previewState, previewLeaseUntil])
   @@index([uploaderId])
   @@map("meeting_files")
 }
