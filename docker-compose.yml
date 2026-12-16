@@ -20,5 +20,30 @@ services:
       timeout: 5s
       retries: 10
 
+  # S3-compatible object storage for meeting files. The bucket, access key and CORS are created
+  # by `npm run storage:setup -w api` (run by `npm run db:up`).
+  garage:
+    image: dxflrs/garage:v2.3.0
+    container_name: video-meetings-garage
+    restart: unless-stopped
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?set GARAGE_RPC_SECRET in .env}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:?set GARAGE_ADMIN_TOKEN in .env}
+    ports:
+      - '${S3_PORT:-3900}:3900' # S3 API
+      - '${GARAGE_ADMIN_PORT:-3903}:3903' # admin API (setup script only)
+    volumes:
+      - ./docker/garage/garage.toml:/etc/garage.toml:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+    healthcheck:
+      # The image has no shell; the binary itself reports whether the node is up.
+      test: ['CMD', '/garage', 'status']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   postgres-data:
+  garage-meta:
+  garage-data:
