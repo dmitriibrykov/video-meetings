@@ -2,10 +2,12 @@ import { Alert, Card, Skeleton } from '@heroui/react';
 import { CalendarDays, Users } from 'lucide-react';
 import { notFound } from 'next/navigation';
 import { getFormatter, getTranslations } from 'next-intl/server';
+import { Suspense } from 'react';
 import { getMeeting } from '@/lib/meetings';
+import { FilesPanel, FilesPanelSkeleton } from '../_files/files-panel';
 
 /**
- * The meeting's title, date and participants. Calls the api on every request, so it renders
+ * The meeting's title, date, files panel and participants. Calls the api on every request, so it renders
  * inside `<Suspense>`. A missing, foreign or malformed id ends in the 404 page; without a valid
  * session `apiFetch` redirects to sign-in.
  */
@@ -42,32 +44,41 @@ export async function MeetingDetails({ id }: { id: Promise<string> }) {
         </p>
       </section>
 
-      <Card className="min-w-0 p-6">
-        <Card.Header>
-          <Card.Title className="flex items-center gap-2 text-lg font-semibold">
-            <Users aria-hidden className="size-5 text-muted" />
-            {t('participants.title')}
-          </Card.Title>
-          <Card.Description>
-            {t('participants.description', { count: meeting.participants.length })}
-          </Card.Description>
-        </Card.Header>
-        {meeting.participants.length > 0 ? (
-          <Card.Content>
-            <ul className="flex flex-wrap gap-2">
-              {meeting.participants.map((email) => (
-                <li
-                  key={email}
-                  className="max-w-full truncate rounded-full bg-default px-3 py-1 text-sm"
-                  title={email}
-                >
-                  {email}
-                </li>
-              ))}
-            </ul>
-          </Card.Content>
-        ) : null}
-      </Card>
+      <div className="grid items-start gap-4 md:grid-cols-3">
+        {/* Loaded only once the meeting is known to be visible, so a 404 never flashes it. */}
+        <div className="min-w-0 md:col-span-2">
+          <Suspense fallback={<FilesPanelSkeleton />}>
+            <FilesPanel meetingId={meeting.id} />
+          </Suspense>
+        </div>
+
+        <Card className="min-w-0 p-6">
+          <Card.Header>
+            <h2 className="flex items-center gap-2 text-lg font-semibold">
+              <Users aria-hidden className="size-5 text-muted" />
+              {t('participants.title')}
+            </h2>
+            <Card.Description>
+              {t('participants.description', { count: meeting.participants.length })}
+            </Card.Description>
+          </Card.Header>
+          {meeting.participants.length > 0 ? (
+            <Card.Content>
+              <ul className="flex flex-wrap gap-2">
+                {meeting.participants.map((email) => (
+                  <li
+                    key={email}
+                    className="max-w-full truncate rounded-full bg-default px-3 py-1 text-sm"
+                    title={email}
+                  >
+                    {email}
+                  </li>
+                ))}
+              </ul>
+            </Card.Content>
+          ) : null}
+        </Card>
+      </div>
     </>
   );
 }
@@ -80,7 +91,12 @@ export function MeetingDetailsSkeleton() {
         <Skeleton className="h-9 w-80 max-w-full rounded-lg" />
         <Skeleton className="h-5 w-64 max-w-full rounded-lg" />
       </div>
-      <Skeleton className="h-36 rounded-3xl" />
+      <div className="grid items-start gap-4 md:grid-cols-3">
+        <div className="md:col-span-2">
+          <FilesPanelSkeleton />
+        </div>
+        <Skeleton className="h-36 rounded-3xl" />
+      </div>
     </>
   );
 }
