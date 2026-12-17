@@ -18,17 +18,20 @@ Frontend of the video meetings service. Monorepo-wide rules are in the root `CLA
 
 - `src/app/[lang]/` — App Router routes; every route lives under the `[lang]` root segment (the root `layout.tsx` is here, it 404s on an unknown locale, loads Geist with the `cyrillic` subset for `ru`, and sets the translated title template and description from the `metadata` namespace).
 - `src/app/favicon.ico` — stays at the app root, outside `[lang]`, so it is served at `/favicon.ico`.
-- `src/app/[lang]/page.tsx` — home page, signed-in users only. The header (app name, logout) is the static shell; the rest lives in `_home/` and streams in under `<Suspense>`:
-  - `_home/dashboard.tsx` — `Dashboard` (server): gets the session and the meetings from the DAL (`src/lib/dal.ts`); shows the greeting, the meetings count and the 3 most recently added meetings. `DashboardSkeleton` is its fallback.
-  - `_home/create-meeting.tsx` (client) — "New meeting" button + HeroUI `Modal` form; `_home/logout-button.tsx` (client).
-  - `_home/actions.ts` — Server Actions `createMeeting` (`POST /meetings`, then `refresh()`) and `logout`; `_home/schema.ts` — create-meeting Zod schema + form state type.
+- `src/app/[lang]/not-found.tsx` — translated 404 page for every route (unknown paths and `notFound()` calls).
+- `src/app/[lang]/page.tsx` — home page, signed-in users only. The header (`AppHeader`) is the static shell; the rest lives in `_home/` and streams in under `<Suspense>`:
+  - `_home/dashboard.tsx` — `Dashboard` (server): gets the session and the meetings from the DAL (`src/lib/dal.ts`); shows the greeting, the meetings count and the 3 most recently added meetings, each linking to its meeting page. `DashboardSkeleton` is its fallback.
+  - `_home/create-meeting.tsx` (client) — "New meeting" button + HeroUI `Modal` form.
+  - `_home/actions.ts` — Server Action `createMeeting` (`POST /meetings`, then `refresh()`); `_home/schema.ts` — create-meeting Zod schema + form state type.
+- `src/app/[lang]/meetings/[id]/` — meeting page, for the owner and invited participants. `page.tsx` renders `AppHeader` and a back link as the static shell and passes the `id` (a promise) to the sections under `<Suspense>`:
+  - `_meeting/meeting-details.tsx` — `MeetingDetails` (server): `getMeeting(id)`; title, date and participants. Calls `notFound()` when the api answers 404 (missing or not visible) or the id is not a UUID. With Cache Components this happens after streaming starts, so the 404 page is served with status 200 and a `noindex` meta tag.
 - `src/app/[lang]/auth/login/` — sign-in page (`POST /auth/login`, then redirect to `/`); same file layout as `auth/register/`.
 - `src/app/[lang]/auth/register/` — sign-up page: `page.tsx` (server), `register-form.tsx` (client, HeroUI form with `useActionState`), `actions.ts` (Server Action calling `POST /auth/register`), `schema.ts` (Zod schema + form state type).
-- `src/components/` — components shared between routes: `auth-shell.tsx` (centered card layout of the sign-in and sign-up pages).
+- `src/components/` — components shared between routes: `auth-shell.tsx` (centered card layout of the sign-in and sign-up pages), `app-header.tsx` (header of the signed-in pages: the app name linking to the dashboard and `logout-button.tsx`, a client component calling the `logout` Server Action in `logout-action.ts`).
 - `src/lib/api.ts` — `API_URL` (server-only api base URL).
 - `src/lib/session.ts` — the httpOnly `access_token` cookie: `setSession()` (expiry taken from the JWT `exp`), `getSession()` (token + email, decoded, **not verified**), `clearSession()`. Pages and actions do not call `getSession()` directly; they go through the DAL.
 - `src/lib/dal.ts` — Data Access Layer (`server-only`): `verifySession()` and `apiFetch()`, see "Authentication" below.
-- `src/lib/meetings.ts` — `Meeting` type and `getMeetings()` (`GET /meetings` through `apiFetch`).
+- `src/lib/meetings.ts` — `Meeting` type, `getMeetings()` (`GET /meetings`) and `getMeeting(id)` (`GET /meetings/:id`, memoized per request; returns `ok` / `notFound` / `error`), both through `apiFetch`.
 - `public/` — static assets.
 - `.lintstagedrc.json` — pre-commit task for staged files (ESLint); see "Git hooks" in the root `CLAUDE.md`.
 - Import alias: `@/*` → `src/*`.

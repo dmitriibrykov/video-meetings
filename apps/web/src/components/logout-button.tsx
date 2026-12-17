@@ -4,7 +4,7 @@ import { Button, Spinner } from '@heroui/react';
 import { LogOut } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useFormStatus } from 'react-dom';
-import { logout } from './actions';
+import { logout } from './logout-action';
 
 export function LogoutButton() {
   const locale = useLocale();
@@ -18,7 +18,7 @@ export function LogoutButton() {
 }
 
 function SubmitButton() {
-  const t = useTranslations('home');
+  const t = useTranslations('header');
   const { pending } = useFormStatus();
 
   return (

@@ -3,22 +3,12 @@
 import { hasLocale } from 'next-intl';
 import { refresh } from 'next/cache';
 import { z } from 'zod';
-import { redirect } from '@/i18n/navigation';
 import routing from '@/i18n/routing';
 import { apiFetch, verifySession } from '@/lib/dal';
 import type { Meeting } from '@/lib/meetings';
-import { clearSession } from '@/lib/session';
 import { createMeetingSchema, type CreateMeetingState } from './schema';
 
 /** `locale` is bound on the client; it arrives over the network, so it is validated here. */
-export async function logout(locale: unknown): Promise<void> {
-  await clearSession();
-  redirect({
-    href: '/auth/login',
-    locale: hasLocale(routing.locales, locale) ? locale : routing.defaultLocale,
-  });
-}
-
 export async function createMeeting(
   locale: unknown,
   _prev: CreateMeetingState,
