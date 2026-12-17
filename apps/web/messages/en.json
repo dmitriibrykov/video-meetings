@@ -174,7 +174,9 @@
         "serverUnavailable": "The server is unavailable. Please try again in a moment.",
         "unexpected": "Something went wrong on our side. Please try again.",
         "corruptedRequest": "The request was corrupted. Please reload the page and try again."
-      }
+      },
+      "emptyTitle": "No files yet",
+      "emptyDescription": "Upload documents or recordings, and everyone in the meeting will find them here."
     }
   }
 }

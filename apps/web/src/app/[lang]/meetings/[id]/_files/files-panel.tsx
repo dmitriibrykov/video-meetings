@@ -1,6 +1,6 @@
 import { Alert, Card, Skeleton } from '@heroui/react';
 import { buttonVariants } from '@heroui/styles';
-import { Download } from 'lucide-react';
+import { Download, FolderOpen } from 'lucide-react';
 import { getFormatter, getLocale, getTranslations } from 'next-intl/server';
 import { getMeetingFiles, type MeetingFile } from '@/lib/meeting-files';
 import { FileIcon } from './file-icon';
@@ -46,6 +46,16 @@ async function FileList({ files }: { files: MeetingFile[] }) {
   const t = await getTranslations('meeting.files');
   const format = await getFormatter();
   const locale = await getLocale();
+
+  if (files.length === 0) {
+    return (
+      <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-border px-4 py-10 text-center">
+        <FolderOpen aria-hidden className="size-8 text-muted" />
+        <p className="font-medium">{t('emptyTitle')}</p>
+        <p className="max-w-sm text-sm text-muted">{t('emptyDescription')}</p>
+      </div>
+    );
+  }
 
   return (
     <ul aria-label={t('listLabel')} className="flex flex-col divide-y divide-border">
