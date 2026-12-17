@@ -65,15 +65,11 @@ async function FileList({ files }: { files: MeetingFile[] }) {
             <FileIcon className="size-5" mimeType={file.mimeType} />
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <p className="truncate font-medium" title={file.name}>
-              {file.name}
-            </p>
-            <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-muted">
+            {/* Wrapped, not truncated: a tooltip would hide the full name from keyboard users. */}
+            <p className="font-medium [overflow-wrap:anywhere]">{file.name}</p>
+            {/* Size and date on one line, the uploader on the next, so no separator dangles. */}
+            <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
               <span className="tabular-nums">{formatSize(file.size, format.number)}</span>
-              <span aria-hidden>·</span>
-              <span className="max-w-full truncate" title={file.uploader.email}>
-                {file.uploader.email}
-              </span>
               <span aria-hidden>·</span>
               <time dateTime={file.uploadedAt ?? file.createdAt}>
                 {format.dateTime(new Date(file.uploadedAt ?? file.createdAt), {
@@ -82,11 +78,17 @@ async function FileList({ files }: { files: MeetingFile[] }) {
                 })}
               </time>
             </p>
+            <p className="text-sm text-muted [overflow-wrap:anywhere]">{file.uploader.email}</p>
           </div>
           {/* A plain link: the Route Handler redirects to a fresh presigned URL on each click. */}
           <a
             aria-label={t('download', { name: file.name })}
-            className={buttonVariants({ variant: 'tertiary', isIconOnly: true })}
+            // 44px below `md` (touch target size), like the other controls of the panel.
+            className={buttonVariants({
+              variant: 'tertiary',
+              isIconOnly: true,
+              className: 'shrink-0 max-md:size-11',
+            })}
             download
             href={`/${locale}/meetings/${file.meetingId}/files/${file.id}/download`}
             title={t('download', { name: file.name })}

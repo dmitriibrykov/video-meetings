@@ -108,7 +108,7 @@ export function FileUpload({ meetingId }: { meetingId: string }) {
           type="file"
           onChange={handleChange}
         />
-        <Button isDisabled={busy} onPress={() => inputRef.current?.click()}>
+        <Button className="max-md:h-11" isDisabled={busy} onPress={() => inputRef.current?.click()}>
           <Upload aria-hidden className="size-4" />
           {t('choose')}
         </Button>
@@ -136,6 +136,7 @@ export function FileUpload({ meetingId }: { meetingId: string }) {
             <Button
               isIconOnly
               aria-label={t('cancel', { name: state.name })}
+              className="shrink-0 max-md:size-11"
               variant="tertiary"
               onPress={() => xhrRef.current?.abort()}
             >

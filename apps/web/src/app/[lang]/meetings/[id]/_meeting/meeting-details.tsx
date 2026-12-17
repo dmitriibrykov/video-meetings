@@ -68,8 +68,7 @@ export async function MeetingDetails({ id }: { id: Promise<string> }) {
                 {meeting.participants.map((email) => (
                   <li
                     key={email}
-                    className="max-w-full truncate rounded-full bg-default px-3 py-1 text-sm"
-                    title={email}
+                    className="max-w-full rounded-2xl bg-default px-3 py-1 text-sm [overflow-wrap:anywhere]"
                   >
                     {email}
                   </li>
