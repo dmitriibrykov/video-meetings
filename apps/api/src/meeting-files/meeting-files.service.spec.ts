@@ -4,8 +4,9 @@ import { MeetingsService } from '../meetings/meetings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import {
+  fileKeyPrefix,
   MeetingFilesService,
-  storageKeyFor,
+  newStorageKey,
   toFileDto,
   uploadKeyFor,
 } from './meeting-files.service.js';
@@ -34,7 +35,7 @@ const pendingFile = {
   originalName: 'Отчёт.pdf',
   mimeType: 'application/pdf',
   size: 5_000_000n,
-  storageKey: storageKeyFor(meetingId, fileId),
+  storageKey: `${fileKeyPrefix(meetingId, fileId)}initial`,
   kind: 'document' as const,
   uploadStatus: 'pending' as const,
   uploadedAt: null,
@@ -48,6 +49,7 @@ const pendingFile = {
 
 const uploadedFile = {
   ...pendingFile,
+  storageKey: `${fileKeyPrefix(meetingId, fileId)}checked`,
   uploadStatus: 'uploaded' as const,
   uploadedAt: new Date('2026-12-16T10:01:00.000Z'),
 };
@@ -60,8 +62,9 @@ describe('MeetingFilesService', () => {
       create: vi.fn(),
       findFirst: vi.fn(),
       findMany: vi.fn(),
-      findUniqueOrThrow: vi.fn(),
+      findUnique: vi.fn(),
       updateMany: vi.fn(),
+      deleteMany: vi.fn(),
     },
   };
   const meetings = { findOneForUser: vi.fn() };
@@ -71,6 +74,8 @@ describe('MeetingFilesService', () => {
     head: vi.fn(),
     copy: vi.fn(),
     delete: vi.fn(),
+    detectMimeType: vi.fn(),
+    readFirstBytes: vi.fn(),
   };
 
   /** The meetings visibility rule: owner and participants see it, everyone else gets 404. */
@@ -100,7 +105,9 @@ describe('MeetingFilesService', () => {
 
   describe('helpers', () => {
     it('lays out keys under the meeting prefix', () => {
-      expect(storageKeyFor('m', 'f')).toBe('meetings/m/files/f');
+      expect(fileKeyPrefix('m', 'f')).toBe('meetings/m/files/f/');
+      expect(newStorageKey('m', 'f')).toMatch(/^meetings\/m\/files\/f\/[0-9a-f-]{36}$/);
+      expect(newStorageKey('m', 'f')).not.toBe(newStorageKey('m', 'f'));
       expect(uploadKeyFor('m', 'f')).toBe('meetings/m/uploads/f');
     });
 
@@ -143,7 +150,9 @@ describe('MeetingFilesService', () => {
         mimeType: 'application/pdf',
         size: 5_000_000n,
         kind: 'document',
-        storageKey: `meetings/${meetingId}/files/${data.id}`,
+        storageKey: expect.stringMatching(
+          new RegExp(`^meetings/${meetingId}/files/${data.id}/`),
+        ) as unknown,
       });
       expect(storage.presignUpload).toHaveBeenCalledWith({
         // The client uploads to the upload key; the final key only ever holds checked copies.
@@ -245,17 +254,33 @@ describe('MeetingFilesService', () => {
 
   describe('completeUpload', () => {
     const uploadKey = uploadKeyFor(meetingId, fileId);
+    const prefix = fileKeyPrefix(meetingId, fileId);
 
-    function uploadArrived() {
+    /** The key the service copied the upload to (a new one per attempt). */
+    const copiedKey = () => storage.copy.mock.calls[0]?.[1] as string;
+
+    /** The happy path; `detected` is what the content turns out to be. */
+    function uploadArrived({ detected }: { detected?: string } = { detected: 'application/pdf' }) {
       prisma.meetingFile.findFirst.mockResolvedValue(pendingFile);
       storage.head.mockResolvedValue({ size: 5_000_000, contentType: 'application/pdf' });
       storage.copy.mockResolvedValue(undefined);
+      storage.detectMimeType.mockResolvedValue(detected);
       storage.delete.mockResolvedValue(undefined);
       prisma.meetingFile.updateMany.mockResolvedValue({ count: 1 });
-      prisma.meetingFile.findUniqueOrThrow.mockResolvedValue(uploadedFile);
+      prisma.meetingFile.deleteMany.mockResolvedValue({ count: 1 });
+      prisma.meetingFile.findUnique.mockResolvedValue(uploadedFile);
     }
 
-    it('copies the upload to the final key, marks it uploaded, then removes the upload', async () => {
+    async function rejection(promise: Promise<unknown>) {
+      const error = await promise.catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(HttpException);
+      return {
+        status: (error as HttpException).getStatus(),
+        body: (error as HttpException).getResponse(),
+      };
+    }
+
+    it('copies the upload to a new key, checks the copy, then marks it uploaded', async () => {
       uploadArrived();
 
       const result = await service.completeUpload(bob, meetingId, fileId);
@@ -263,18 +288,115 @@ describe('MeetingFilesService', () => {
       expect(prisma.meetingFile.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({ where: { id: fileId, meetingId, uploaderId: bob.id } }),
       );
-      expect(storage.head).toHaveBeenCalledWith(uploadKey);
-      expect(storage.copy).toHaveBeenCalledWith(uploadKey, pendingFile.storageKey);
+      expect(storage.head).toHaveBeenNthCalledWith(1, uploadKey);
+      expect(storage.copy).toHaveBeenCalledWith(uploadKey, expect.stringContaining(prefix));
+      expect(copiedKey()).not.toBe(pendingFile.storageKey);
+      // The checks read the copy, never the upload key a reused policy could overwrite.
+      expect(storage.head).toHaveBeenNthCalledWith(2, copiedKey());
+      expect(storage.detectMimeType).toHaveBeenCalledWith(copiedKey());
+      expect(storage.readFirstBytes).not.toHaveBeenCalled();
       expect(prisma.meetingFile.updateMany).toHaveBeenCalledWith({
         where: { id: fileId, uploadStatus: 'pending' },
-        data: { uploadStatus: 'uploaded', uploadedAt: expect.any(Date) as unknown },
+        data: {
+          uploadStatus: 'uploaded',
+          uploadedAt: expect.any(Date) as unknown,
+          storageKey: copiedKey(),
+        },
       });
       expect(storage.delete).toHaveBeenCalledWith([uploadKey]);
-      // The row is only marked uploaded once the final copy exists.
       expect(storage.copy.mock.invocationCallOrder[0]).toBeLessThan(
         prisma.meetingFile.updateMany.mock.invocationCallOrder[0] ?? 0,
       );
       expect(result).toEqual(toFileDto(uploadedFile));
+    });
+
+    it('accepts UTF-8 text without magic bytes for a .md file', async () => {
+      uploadArrived({ detected: undefined });
+      prisma.meetingFile.findFirst.mockResolvedValue({
+        ...pendingFile,
+        originalName: 'notes.md',
+        mimeType: 'text/markdown',
+      });
+      storage.readFirstBytes.mockResolvedValue(Buffer.from('# Заметки'));
+
+      await service.completeUpload(bob, meetingId, fileId);
+
+      expect(storage.readFirstBytes).toHaveBeenCalledWith(copiedKey(), 64 * 1024);
+      expect(prisma.meetingFile.updateMany).toHaveBeenCalled();
+    });
+
+    it.each([
+      ['an executable named .pdf', 'application/x-msdownload', 415, 'unsupportedType'],
+      ['content without a known type', undefined, 415, 'unsupportedType'],
+      ['a PNG named .pdf', 'image/png', 422, 'typeMismatch'],
+    ])('rejects %s and removes its objects and row', async (_case, detected, status, code) => {
+      uploadArrived({ detected });
+      storage.readFirstBytes.mockResolvedValue(Buffer.from([0, 1, 2]));
+
+      await expect(rejection(service.completeUpload(bob, meetingId, fileId))).resolves.toEqual({
+        status,
+        body: expect.objectContaining({ code }) as unknown,
+      });
+      expect(storage.delete).toHaveBeenCalledWith([copiedKey(), uploadKey]);
+      expect(prisma.meetingFile.deleteMany).toHaveBeenCalledWith({
+        where: { id: fileId, uploadStatus: 'pending' },
+      });
+      expect(prisma.meetingFile.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects a copy of another size as uploadIncomplete and removes it', async () => {
+      uploadArrived();
+      storage.head
+        .mockResolvedValueOnce({ size: 5_000_000, contentType: 'application/pdf' })
+        .mockResolvedValueOnce({ size: 4_000_000, contentType: 'application/pdf' });
+
+      await expect(
+        rejection(service.completeUpload(bob, meetingId, fileId)),
+      ).resolves.toMatchObject({ status: 409, body: { code: 'uploadIncomplete' } });
+      expect(storage.detectMimeType).not.toHaveBeenCalled();
+      expect(prisma.meetingFile.deleteMany).toHaveBeenCalled();
+    });
+
+    it('rejects a file over the limit of its kind as fileTooLarge', async () => {
+      const size = 100 * 1024 ** 2 + 1;
+      uploadArrived();
+      prisma.meetingFile.findFirst.mockResolvedValue({ ...pendingFile, size: BigInt(size) });
+      storage.head.mockResolvedValue({ size, contentType: 'application/pdf' });
+
+      await expect(
+        rejection(service.completeUpload(bob, meetingId, fileId)),
+      ).resolves.toMatchObject({ status: 413, body: { code: 'fileTooLarge' } });
+      expect(prisma.meetingFile.deleteMany).toHaveBeenCalled();
+    });
+
+    it('keeps the row for the sweeper when a rejected file’s objects cannot be removed', async () => {
+      uploadArrived({ detected: 'application/x-msdownload' });
+      storage.delete.mockRejectedValue(new Error('storage down'));
+
+      await expect(
+        rejection(service.completeUpload(bob, meetingId, fileId)),
+      ).resolves.toMatchObject({ status: 415 });
+      expect(prisma.meetingFile.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('removes its copy and keeps the row when detection fails', async () => {
+      uploadArrived();
+      storage.detectMimeType.mockRejectedValue(new Error('timeout'));
+
+      await expect(service.completeUpload(bob, meetingId, fileId)).rejects.toThrow('timeout');
+      expect(storage.delete).toHaveBeenCalledWith([copiedKey()]);
+      expect(prisma.meetingFile.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.meetingFile.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('drops its own copy when a concurrent complete marked the file first', async () => {
+      uploadArrived();
+      prisma.meetingFile.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(service.completeUpload(bob, meetingId, fileId)).resolves.toEqual(
+        toFileDto(uploadedFile),
+      );
+      expect(storage.delete).toHaveBeenCalledWith([copiedKey()]);
     });
 
     it('still succeeds when the upload object cannot be removed', async () => {
@@ -299,7 +421,7 @@ describe('MeetingFilesService', () => {
     it('rethrows a copy error when the file is still pending', async () => {
       uploadArrived();
       storage.copy.mockRejectedValue(new Error('storage down'));
-      prisma.meetingFile.findUniqueOrThrow.mockResolvedValue(pendingFile);
+      prisma.meetingFile.findUnique.mockResolvedValue(pendingFile);
 
       await expect(service.completeUpload(bob, meetingId, fileId)).rejects.toThrow('storage down');
       expect(prisma.meetingFile.updateMany).not.toHaveBeenCalled();
@@ -319,20 +441,19 @@ describe('MeetingFilesService', () => {
     it.each([
       ['missing', null],
       ['of another size', { size: 4_999_999, contentType: 'application/pdf' }],
-    ])('returns 409 uploadIncomplete when the object is %s', async (_case, object) => {
-      prisma.meetingFile.findFirst.mockResolvedValue(pendingFile);
-      storage.head.mockResolvedValue(object);
+    ])(
+      'returns 409 uploadIncomplete when the upload is %s, keeping the row',
+      async (_c, object) => {
+        prisma.meetingFile.findFirst.mockResolvedValue(pendingFile);
+        storage.head.mockResolvedValue(object);
 
-      const error = await service.completeUpload(bob, meetingId, fileId).catch((e: unknown) => e);
-
-      expect(error).toBeInstanceOf(HttpException);
-      expect((error as HttpException).getStatus()).toBe(409);
-      expect((error as HttpException).getResponse()).toMatchObject({
-        code: 'uploadIncomplete',
-      });
-      expect(storage.copy).not.toHaveBeenCalled();
-      expect(prisma.meetingFile.updateMany).not.toHaveBeenCalled();
-    });
+        await expect(
+          rejection(service.completeUpload(bob, meetingId, fileId)),
+        ).resolves.toMatchObject({ status: 409, body: { code: 'uploadIncomplete' } });
+        expect(storage.copy).not.toHaveBeenCalled();
+        expect(prisma.meetingFile.deleteMany).not.toHaveBeenCalled();
+      },
+    );
 
     it('returns 404 when the file is not the user’s pending upload', async () => {
       prisma.meetingFile.findFirst.mockResolvedValue(null);

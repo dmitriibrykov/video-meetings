@@ -6,8 +6,14 @@ import type { MeetingFile, MeetingFileKind, PreviewState } from '../generated/pr
 import { MeetingsService } from '../meetings/meetings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService, type PresignedUpload } from '../storage/storage.service.js';
-import { fileError } from './file-errors.js';
-import { fileTypeFor, SIZE_LIMITS } from './file-kinds.js';
+import { fileError, type FileErrorCode } from './file-errors.js';
+import {
+  checkContent,
+  contentMimeType,
+  fileTypeFor,
+  SIZE_LIMITS,
+  TEXT_SAMPLE_BYTES,
+} from './file-kinds.js';
 import type { CreateFileDto } from './meeting-files.schemas.js';
 
 /** A file as the api returns it. `size` is a number: JSON cannot carry a BigInt. */
@@ -40,14 +46,24 @@ type FileWithUploader = MeetingFile & { uploader: { id: string; email: string } 
 
 const withUploader = { uploader: { select: { id: true, email: true } } } as const;
 
-/** Final location of a completed file; the only key downloads and previews read. */
-export function storageKeyFor(meetingId: string, fileId: string): string {
-  return `meetings/${meetingId}/files/${fileId}`;
+/** Everything stored for one completed file lives under this prefix (before previews). */
+export function fileKeyPrefix(meetingId: string, fileId: string): string {
+  return `meetings/${meetingId}/files/${fileId}/`;
+}
+
+/**
+ * A new final location for a file: `meetings/{meetingId}/files/{fileId}/{checkId}`. Every
+ * `complete` copies the upload to a key of its own and checks that copy, and the row update that
+ * marks the file uploaded records which key won. A concurrent `complete` can therefore never
+ * overwrite a checked copy with unchecked bytes. Downloads and previews read the row's key only.
+ */
+export function newStorageKey(meetingId: string, fileId: string): string {
+  return `${fileKeyPrefix(meetingId, fileId)}${randomUUID()}`;
 }
 
 /**
  * Where the client uploads to. A presigned POST can be reused until it expires, so uploads land
- * here and `complete` copies them to the final key: re-posting afterwards cannot replace a file
+ * here and `complete` copies them to a final key: re-posting afterwards cannot replace a file
  * that was already checked and shown to others.
  */
 export function uploadKeyFor(meetingId: string, fileId: string): string {
@@ -95,7 +111,8 @@ export class MeetingFilesService {
     if (dto.size > SIZE_LIMITS[kind]) throw fileError('fileTooLarge');
 
     const id = randomUUID();
-    const storageKey = storageKeyFor(meetingId, id);
+    // Replaced by the checked copy's key on completion; nothing is stored here before that.
+    const storageKey = newStorageKey(meetingId, id);
 
     const file = await this.prisma.meetingFile.create({
       data: {
@@ -122,10 +139,11 @@ export class MeetingFilesService {
   }
 
   /**
-   * Confirms that the upload arrived, copies it to the final key and marks the file uploaded.
-   * Idempotent: completing an uploaded file returns it unchanged, and a retry after a failure
-   * part-way repeats the copy. Only the uploader sees their pending file.
-   * Content checks (a later phase) must read the final key, not the upload key.
+   * Confirms that the upload arrived, copies it to a final key, checks the copy (size, limit and
+   * the type detected from its content) and marks the file uploaded. A rejected file loses its
+   * objects and its row, and the error carries a code the web translates.
+   * Idempotent: completing an uploaded file returns it unchanged. Only the uploader sees their
+   * pending file.
    */
   async completeUpload(user: AuthUser, meetingId: string, fileId: string): Promise<MeetingFileDto> {
     await this.meetings.findOneForUser(user, meetingId);
@@ -140,41 +158,46 @@ export class MeetingFilesService {
 
     const uploadKey = uploadKeyFor(meetingId, file.id);
     const object = await this.storage.head(uploadKey);
-    if (!object || BigInt(object.size) !== file.size) {
-      throw fileError('uploadIncomplete');
-    }
+    // Not there yet, or an earlier attempt with other bytes: the client may still upload again.
+    if (!object || BigInt(object.size) !== file.size) throw fileError('uploadIncomplete');
 
-    // The policy pins the size, so the copy has it too. Whatever the copy holds is what gets
-    // served from now on; later content checks must read it, not the upload key.
+    // Everything below reads the copy, never the upload key, which a reused policy can overwrite.
+    const storageKey = newStorageKey(meetingId, file.id);
     try {
-      await this.storage.copy(uploadKey, file.storageKey);
+      await this.storage.copy(uploadKey, storageKey);
     } catch (error) {
       // A concurrent complete may have finished and removed the upload object meanwhile.
-      const current = await this.prisma.meetingFile.findUniqueOrThrow({
-        where: { id: file.id },
-        include: withUploader,
-      });
-      if (current.uploadStatus === 'uploaded') return toFileDto(current);
+      const current = await this.findFile(file.id);
+      if (current?.uploadStatus === 'uploaded') return toFileDto(current);
       throw error;
     }
 
-    // Conditional update: a concurrent complete must not flip the row twice.
-    await this.prisma.meetingFile.updateMany({
+    let rejection: FileErrorCode | null;
+    try {
+      rejection = await this.checkStoredFile(file, storageKey);
+    } catch (error) {
+      await this.deleteObjects([storageKey]);
+      throw error;
+    }
+    if (rejection) {
+      await this.discard(file, storageKey);
+      throw fileError(rejection);
+    }
+
+    // Conditional update: only one complete marks the row, and its copy becomes the file.
+    const { count } = await this.prisma.meetingFile.updateMany({
       where: { id: file.id, uploadStatus: 'pending' },
-      data: { uploadStatus: 'uploaded', uploadedAt: new Date() },
+      data: { uploadStatus: 'uploaded', uploadedAt: new Date(), storageKey },
     });
+    if (count === 0) await this.deleteObjects([storageKey]);
 
-    // Best effort: a leftover upload object is never served, and meeting deletion removes the
-    // whole `meetings/{id}/` prefix.
-    await this.storage.delete([uploadKey]).catch((error: unknown) => {
-      this.logger.warn(`Could not delete upload object ${uploadKey}: ${String(error)}`);
-    });
+    // Best effort: a leftover upload object is never served, and the abandoned-upload sweeper or
+    // meeting deletion removes it.
+    await this.deleteObjects([uploadKey]);
 
-    const uploaded = await this.prisma.meetingFile.findUniqueOrThrow({
-      where: { id: file.id },
-      include: withUploader,
-    });
-    return toFileDto(uploaded);
+    const current = await this.findFile(file.id);
+    if (!current || current.uploadStatus !== 'uploaded') throw fileNotFound();
+    return toFileDto(current);
   }
 
   /** Uploaded files of a meeting, newest first. */
@@ -205,5 +228,49 @@ export class MeetingFilesService {
       expiresIn: DOWNLOAD_TTL,
     });
     return { url };
+  }
+
+  private findFile(id: string): Promise<FileWithUploader | null> {
+    return this.prisma.meetingFile.findUnique({ where: { id }, include: withUploader });
+  }
+
+  /**
+   * Checks the final copy of an upload. Returns the error code to reject it with, or null.
+   * The size is pinned by the upload policy, so the size checks are a safeguard.
+   */
+  private async checkStoredFile(file: MeetingFile, key: string): Promise<FileErrorCode | null> {
+    const type = fileTypeFor(file.originalName, file.mimeType);
+    if (!type) return 'unsupportedType';
+
+    const object = await this.storage.head(key);
+    if (!object || BigInt(object.size) !== file.size) return 'uploadIncomplete';
+    if (object.size > SIZE_LIMITS[type.kind]) return 'fileTooLarge';
+
+    const detected = await this.storage.detectMimeType(key);
+    const sample = detected ? undefined : await this.storage.readFirstBytes(key, TEXT_SAMPLE_BYTES);
+    const verdict = checkContent(type, contentMimeType(detected, sample));
+    return verdict === 'ok' ? null : verdict;
+  }
+
+  /**
+   * Removes a rejected upload: its objects first, then the row. When the objects cannot be
+   * removed the row stays pending, so the abandoned-upload sweeper retries later instead of
+   * leaving objects nobody knows about.
+   */
+  private async discard(file: MeetingFile, storageKey: string): Promise<void> {
+    const removed = await this.deleteObjects([storageKey, uploadKeyFor(file.meetingId, file.id)]);
+    if (!removed) return;
+    await this.prisma.meetingFile.deleteMany({ where: { id: file.id, uploadStatus: 'pending' } });
+  }
+
+  /** Deletes objects, logging instead of failing the request. Returns whether it worked. */
+  private async deleteObjects(keys: string[]): Promise<boolean> {
+    try {
+      await this.storage.delete(keys);
+      return true;
+    } catch (error) {
+      this.logger.warn(`Could not delete objects ${keys.join(', ')}: ${String(error)}`);
+      return false;
+    }
   }
 }

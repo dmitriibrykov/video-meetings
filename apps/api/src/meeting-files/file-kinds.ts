@@ -155,3 +155,33 @@ export function checkContent(type: FileType, detectedMimeType: string | undefine
   if (detectedMimeType && ALLOWED_DETECTED.has(detectedMimeType)) return 'typeMismatch';
   return 'unsupportedType';
 }
+
+/** Bytes read from the start of a file without magic bytes to decide whether it is text. */
+export const TEXT_SAMPLE_BYTES = 64 * 1024;
+
+/**
+ * Whether a sample from the start of a file looks like UTF-8 text (TXT and MD have no magic
+ * bytes): valid UTF-8 and no NUL bytes. A multi-byte character cut off at the end of the sample is
+ * not an error.
+ */
+export function isUtf8Text(sample: Uint8Array): boolean {
+  if (sample.includes(0)) return false;
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(sample, { stream: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What the content is, for `checkContent`: the detected MIME type, or `text/plain` when nothing
+ * was detected and the sample (read only in that case) is UTF-8 text.
+ */
+export function contentMimeType(
+  detected: string | undefined,
+  textSample: Uint8Array | undefined,
+): string | undefined {
+  if (detected) return detected;
+  return textSample && isUtf8Text(textSample) ? 'text/plain' : undefined;
+}

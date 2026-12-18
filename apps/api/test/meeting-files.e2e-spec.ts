@@ -5,7 +5,9 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { FILE_TYPES } from '../src/meeting-files/file-kinds.js';
 import { StorageService } from '../src/storage/storage.service.js';
+import { pdf, SAMPLES } from './file-samples.js';
 
 interface FileBody {
   id: string;
@@ -25,7 +27,7 @@ interface StartedUpload {
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
-/** A 5 MB "PDF": real header, random body. Phase 1 does not check the content. */
+/** A "PDF" of any size: a real header (all type detection reads) and a random body. */
 function makePdf(size: number): Buffer {
   const bytes = randomBytes(size);
   bytes.write('%PDF-1.7\n', 0, 'latin1');
@@ -94,6 +96,29 @@ describe('Meeting files (e2e)', () => {
       .set(auth(token))
       .expect(200);
     return { file: completed.body as FileBody, upload: started.upload };
+  }
+
+  /** Uploads bytes under a name and returns the response of `complete`, whatever it is. */
+  async function uploadAndComplete(token: string, name: string, bytes: Buffer, mimeType: string) {
+    const started = (await startUpload(token, { name, size: bytes.length, mimeType }).expect(201))
+      .body as StartedUpload;
+    const stored = await uploadToStorage(
+      started.upload,
+      bytes,
+      started.upload.fields['Content-Type'] ?? mimeType,
+    );
+    expect(stored.status).toBe(204);
+    const completed = await request(app.getHttpServer())
+      .post(`/meetings/${meetingId}/files/${started.file.id}/complete`)
+      .set(auth(token));
+    return { fileId: started.file.id, completed };
+  }
+
+  /** Asserts that a file left nothing behind: no row and no object under its keys. */
+  async function expectNothingLeft(fileId: string) {
+    await expect(prisma.meetingFile.count({ where: { id: fileId } })).resolves.toBe(0);
+    await expect(storage.listKeys(`meetings/${meetingId}/files/${fileId}/`)).resolves.toEqual([]);
+    await expect(storage.head(`meetings/${meetingId}/uploads/${fileId}`)).resolves.toBeNull();
   }
 
   async function downloadBytes(token: string, fileId: string): Promise<Uint8Array> {
@@ -299,6 +324,76 @@ describe('Meeting files (e2e)', () => {
       .get(`/meetings/${meetingId}/files/${started.file.id}/download`)
       .set(auth(ownerToken))
       .expect(404);
+  });
+
+  describe('content checks on completion', () => {
+    const allowed = Object.entries(SAMPLES).filter(([ext]) => ext !== 'exe');
+
+    it.each(allowed)('accepts a real .%s file', async (ext, bytes) => {
+      const type = FILE_TYPES[ext]!;
+      const { completed } = await uploadAndComplete(
+        ownerToken,
+        `sample.${ext}`,
+        bytes,
+        type.mimeType,
+      );
+
+      expect(completed.status).toBe(200);
+      expect(completed.body).toMatchObject({ kind: type.kind, mimeType: type.mimeType });
+    });
+
+    it('serves the checked copy, not the upload key', async () => {
+      const bytes = pdf(2048);
+      const { fileId, completed } = await uploadAndComplete(
+        ownerToken,
+        'served.pdf',
+        bytes,
+        'application/pdf',
+      );
+      expect(completed.status).toBe(200);
+
+      const row = await prisma.meetingFile.findUniqueOrThrow({ where: { id: fileId } });
+      expect(row.storageKey).toMatch(new RegExp(`^meetings/${meetingId}/files/${fileId}/`));
+      await expect(storage.listKeys(`meetings/${meetingId}/files/${fileId}/`)).resolves.toEqual([
+        row.storageKey,
+      ]);
+      await expect(storage.head(`meetings/${meetingId}/uploads/${fileId}`)).resolves.toBeNull();
+      expect(sha256(await downloadBytes(ownerToken, fileId))).toBe(sha256(bytes));
+    });
+
+    it.each([
+      [
+        'an .exe renamed to .pdf',
+        'setup.pdf',
+        SAMPLES.exe,
+        'application/pdf',
+        415,
+        'unsupportedType',
+      ],
+      ['a PNG renamed to .pdf', 'image.pdf', SAMPLES.png, 'application/pdf', 422, 'typeMismatch'],
+      [
+        'binary bytes named .txt',
+        'notes.txt',
+        randomBytes(512),
+        'text/plain',
+        415,
+        'unsupportedType',
+      ],
+    ])(
+      'rejects %s and leaves nothing behind',
+      async (_case, name, bytes, mimeType, status, code) => {
+        const { fileId, completed } = await uploadAndComplete(
+          participantToken,
+          name,
+          bytes,
+          mimeType,
+        );
+
+        expect(completed.status).toBe(status);
+        expect(completed.body).toMatchObject({ code });
+        await expectNothingLeft(fileId);
+      },
+    );
   });
 
   it('returns 400 for invalid upload input', async () => {
