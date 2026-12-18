@@ -10,6 +10,14 @@ const envSchema = z.object({
       'JWT_EXPIRES_IN must be seconds or a duration like 15m, 1h, 7d',
     )
     .default('1h'),
+  /** S3 endpoint the api talks to (HEAD, GET, DELETE). */
+  S3_ENDPOINT: z.url(),
+  /** Endpoint browsers reach. Used only to sign upload/download URLs (a signature covers Host). */
+  S3_PUBLIC_ENDPOINT: z.url(),
+  S3_REGION: z.string().min(1),
+  S3_BUCKET: z.string().min(1),
+  S3_ACCESS_KEY_ID: z.string().min(1),
+  S3_SECRET_ACCESS_KEY: z.string().min(1),
 });
 
 export type Env = z.infer<typeof envSchema>;

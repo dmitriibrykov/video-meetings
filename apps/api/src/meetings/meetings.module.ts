@@ -7,5 +7,7 @@ import { MeetingsService } from './meetings.service.js';
   imports: [AuthModule],
   controllers: [MeetingsController],
   providers: [MeetingsService],
+  // Other modules reuse the visibility rule (findOneForUser).
+  exports: [MeetingsService],
 })
 export class MeetingsModule {}
