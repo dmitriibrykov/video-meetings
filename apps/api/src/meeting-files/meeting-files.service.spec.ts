@@ -1,11 +1,10 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { HttpException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { MeetingsService } from '../meetings/meetings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import {
   MeetingFilesService,
-  kindFor,
   storageKeyFor,
   toFileDto,
   uploadKeyFor,
@@ -100,15 +99,6 @@ describe('MeetingFilesService', () => {
   });
 
   describe('helpers', () => {
-    it.each([
-      ['video/mp4', 'recording'],
-      ['audio/mpeg', 'recording'],
-      ['application/pdf', 'document'],
-      ['image/png', 'document'],
-    ])('kindFor(%s) is %s', (mime, kind) => {
-      expect(kindFor(mime)).toBe(kind);
-    });
-
     it('lays out keys under the meeting prefix', () => {
       expect(storageKeyFor('m', 'f')).toBe('meetings/m/files/f');
       expect(uploadKeyFor('m', 'f')).toBe('meetings/m/uploads/f');
@@ -172,11 +162,76 @@ describe('MeetingFilesService', () => {
       prisma.meetingFile.create.mockResolvedValue({ ...pendingFile, kind: 'recording' });
       storage.presignUpload.mockResolvedValue(upload);
 
-      await service.startUpload(alice, meetingId, { ...dto, mimeType: 'video/mp4' });
+      await service.startUpload(alice, meetingId, {
+        name: 'call.mp4',
+        size: 2 * 1024 ** 3,
+        mimeType: 'video/mp4',
+      });
 
       expect(storage.presignUpload).toHaveBeenCalledWith(
         expect.objectContaining({ contentType: 'video/mp4', expiresIn: 3600 }),
       );
+    });
+
+    it('stores the canonical MIME type of the extension, not the reported one', async () => {
+      prisma.meetingFile.create.mockResolvedValue({ ...pendingFile, kind: 'recording' });
+      storage.presignUpload.mockResolvedValue(upload);
+
+      await service.startUpload(alice, meetingId, {
+        name: 'voice.m4a',
+        size: 1000,
+        mimeType: 'audio/x-m4a',
+      });
+
+      const [[{ data }]] = prisma.meetingFile.create.mock.calls as [[{ data: typeof pendingFile }]];
+      expect(data).toMatchObject({ mimeType: 'audio/mp4', kind: 'recording' });
+      expect(storage.presignUpload).toHaveBeenCalledWith(
+        expect.objectContaining({ contentType: 'audio/mp4' }),
+      );
+    });
+
+    it.each([
+      [
+        'a document over 100 MB',
+        { name: 'big.pdf', size: 100 * 1024 ** 2 + 1 },
+        413,
+        'fileTooLarge',
+      ],
+      [
+        'a recording over 2 GB',
+        { name: 'long.mp4', size: 2 * 1024 ** 3 + 1, mimeType: 'video/mp4' },
+        413,
+        'fileTooLarge',
+      ],
+      [
+        'an unknown extension',
+        { name: 'setup.exe', mimeType: 'application/octet-stream' },
+        415,
+        'unsupportedType',
+      ],
+      ['a name without an extension', { name: 'README' }, 415, 'unsupportedType'],
+      [
+        'a MIME type contradicting the extension',
+        { mimeType: 'image/png' },
+        415,
+        'unsupportedType',
+      ],
+    ])('rejects %s without creating anything', async (_case, override, status, code) => {
+      const error = await service
+        .startUpload(alice, meetingId, { ...dto, ...override })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(status);
+      expect((error as HttpException).getResponse()).toMatchObject({ code });
+      expect(prisma.meetingFile.create).not.toHaveBeenCalled();
+      expect(storage.presignUpload).not.toHaveBeenCalled();
+    });
+
+    it('checks visibility before the type, so an outsider learns nothing', async () => {
+      await expect(
+        service.startUpload(carol, meetingId, { ...dto, name: 'setup.exe' }),
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('returns 404 to an outsider without creating anything', async () => {
@@ -270,8 +325,9 @@ describe('MeetingFilesService', () => {
 
       const error = await service.completeUpload(bob, meetingId, fileId).catch((e: unknown) => e);
 
-      expect(error).toBeInstanceOf(ConflictException);
-      expect((error as ConflictException).getResponse()).toMatchObject({
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(409);
+      expect((error as HttpException).getResponse()).toMatchObject({
         code: 'uploadIncomplete',
       });
       expect(storage.copy).not.toHaveBeenCalled();

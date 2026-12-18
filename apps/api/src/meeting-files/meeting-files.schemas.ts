@@ -1,11 +1,10 @@
 import { z } from 'zod';
 
-/** Upper bound for any file (the recording limit). Per-kind limits come in a later phase. */
-export const MAX_FILE_SIZE = 2 * 1024 ** 3;
-
 export const createFileSchema = z.object({
   name: z.string().trim().min(1).max(255),
-  size: z.int().positive().max(MAX_FILE_SIZE),
+  // No upper bound here: the per-kind limit is checked by the service, which answers with a
+  // translatable `fileTooLarge` instead of a generic 400.
+  size: z.int().positive(),
   // `type/subtype`, as browsers report it in File.type. Parameters (`; charset=…`) are not allowed.
   mimeType: z
     .string()

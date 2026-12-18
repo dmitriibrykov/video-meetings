@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import type { AuthUser } from '../auth/auth-user.js';
 import type { MeetingFile, MeetingFileKind, PreviewState } from '../generated/prisma/client.js';
 import { MeetingsService } from '../meetings/meetings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService, type PresignedUpload } from '../storage/storage.service.js';
+import { fileError } from './file-errors.js';
+import { fileTypeFor, SIZE_LIMITS } from './file-kinds.js';
 import type { CreateFileDto } from './meeting-files.schemas.js';
 
 /** A file as the api returns it. `size` is a number: JSON cannot carry a BigInt. */
@@ -52,11 +54,6 @@ export function uploadKeyFor(meetingId: string, fileId: string): string {
   return `meetings/${meetingId}/uploads/${fileId}`;
 }
 
-/** Phase 1 has no type allowlist yet: audio and video are recordings, the rest are documents. */
-export function kindFor(mimeType: string): MeetingFileKind {
-  return mimeType.startsWith('audio/') || mimeType.startsWith('video/') ? 'recording' : 'document';
-}
-
 export function toFileDto(file: FileWithUploader): MeetingFileDto {
   return {
     id: file.id,
@@ -84,12 +81,20 @@ export class MeetingFilesService {
     private readonly storage: StorageService,
   ) {}
 
-  /** Creates a pending record and a presigned POST the client uploads the bytes with. */
+  /**
+   * Creates a pending record and a presigned POST the client uploads the bytes with. The type
+   * comes from the extension (the reported MIME type only has to agree with it) and decides the
+   * kind and its size limit; the file is stored with that type's canonical MIME type.
+   */
   async startUpload(user: AuthUser, meetingId: string, dto: CreateFileDto): Promise<StartedUpload> {
     await this.meetings.findOneForUser(user, meetingId);
 
+    const type = fileTypeFor(dto.name, dto.mimeType);
+    if (!type) throw fileError('unsupportedType');
+    const { kind, mimeType } = type;
+    if (dto.size > SIZE_LIMITS[kind]) throw fileError('fileTooLarge');
+
     const id = randomUUID();
-    const kind = kindFor(dto.mimeType);
     const storageKey = storageKeyFor(meetingId, id);
 
     const file = await this.prisma.meetingFile.create({
@@ -98,7 +103,7 @@ export class MeetingFilesService {
         meetingId,
         uploaderId: user.id,
         originalName: dto.name,
-        mimeType: dto.mimeType,
+        mimeType,
         size: BigInt(dto.size),
         storageKey,
         kind,
@@ -108,7 +113,7 @@ export class MeetingFilesService {
 
     const upload = await this.storage.presignUpload({
       key: uploadKeyFor(meetingId, id),
-      contentType: dto.mimeType,
+      contentType: mimeType,
       size: dto.size,
       expiresIn: UPLOAD_TTL[kind],
     });
@@ -136,10 +141,7 @@ export class MeetingFilesService {
     const uploadKey = uploadKeyFor(meetingId, file.id);
     const object = await this.storage.head(uploadKey);
     if (!object || BigInt(object.size) !== file.size) {
-      throw new ConflictException({
-        code: 'uploadIncomplete',
-        message: 'The file has not been uploaded to storage',
-      });
+      throw fileError('uploadIncomplete');
     }
 
     // The policy pins the size, so the copy has it too. Whatever the copy holds is what gets
