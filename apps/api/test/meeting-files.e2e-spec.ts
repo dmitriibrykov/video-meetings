@@ -403,6 +403,71 @@ describe('Meeting files (e2e)', () => {
     );
   });
 
+  describe('size limits', () => {
+    const MB = 1024 ** 2;
+
+    /** Rows and objects of the meeting, to show that a rejection added neither. */
+    async function snapshot() {
+      return {
+        rows: await prisma.meetingFile.count({ where: { meetingId } }),
+        keys: (await storage.listKeys(`meetings/${meetingId}/`)).sort(),
+      };
+    }
+
+    it.each([
+      ['a 101 MB PDF', 'big.pdf', 101 * MB, 'application/pdf'],
+      ['a recording over 2 GB', 'long.mp4', 2 * 1024 * MB + 1, 'video/mp4'],
+      ['a recording of 5 GB', 'huge.webm', 5 * 1024 * MB, 'video/webm'],
+    ])('rejects %s with 413 fileTooLarge and creates nothing', async (_c, name, size, mimeType) => {
+      const before = await snapshot();
+
+      const res = await startUpload(participantToken, { name, size, mimeType }).expect(413);
+
+      expect(res.body).toMatchObject({ code: 'fileTooLarge' });
+      await expect(snapshot()).resolves.toEqual(before);
+    });
+
+    it('rejects an .exe at request time with 415 unsupportedType', async () => {
+      const before = await snapshot();
+
+      const res = await startUpload(participantToken, {
+        name: 'setup.exe',
+        size: 1024,
+        mimeType: 'application/x-msdownload',
+      }).expect(415);
+
+      expect(res.body).toMatchObject({ code: 'unsupportedType' });
+      await expect(snapshot()).resolves.toEqual(before);
+    });
+
+    it('stores nothing when 101 MB are sent under a small declared size', async () => {
+      const started = (
+        await startUpload(participantToken, {
+          name: 'small.pdf',
+          size: 1024,
+          mimeType: 'application/pdf',
+        }).expect(201)
+      ).body as StartedUpload;
+
+      // Storage stops reading once the body passes the policy's size: an error status, or the
+      // connection is reset before the client finishes sending.
+      const stored = await uploadToStorage(started.upload, makePdf(101 * MB), 'application/pdf')
+        .then((res) => res.ok)
+        .catch(() => false);
+
+      expect(stored).toBe(false);
+      await expect(
+        storage.head(`meetings/${meetingId}/uploads/${started.file.id}`),
+      ).resolves.toBeNull();
+      const completed = await request(app.getHttpServer())
+        .post(`/meetings/${meetingId}/files/${started.file.id}/complete`)
+        .set(auth(participantToken))
+        .expect(409);
+      expect(completed.body).toMatchObject({ code: 'uploadIncomplete' });
+      // The pending row is left for the abandoned-upload sweeper (see below).
+    }, 60_000);
+  });
+
   describe('abandoned uploads', () => {
     /** Starts an upload and sends the bytes, but never completes it. */
     async function abandon(name: string) {
