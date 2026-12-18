@@ -55,11 +55,13 @@ describe('Meeting files (e2e)', () => {
   const runId = randomUUID();
   const ownerEmail = `e2e-files-owner-${runId}@example.com`;
   const participantEmail = `e2e-files-participant-${runId}@example.com`;
+  const otherParticipantEmail = `e2e-files-other-${runId}@example.com`;
   const outsiderEmail = `e2e-files-outsider-${runId}@example.com`;
-  const emails = [ownerEmail, participantEmail, outsiderEmail];
+  const emails = [ownerEmail, participantEmail, otherParticipantEmail, outsiderEmail];
   const password = 'password123';
   let ownerToken: string;
   let participantToken: string;
+  let otherParticipantToken: string;
   let outsiderToken: string;
   let meetingId: string;
 
@@ -144,6 +146,7 @@ describe('Meeting files (e2e)', () => {
 
     ownerToken = await register(ownerEmail);
     participantToken = await register(participantEmail);
+    otherParticipantToken = await register(otherParticipantEmail);
     outsiderToken = await register(outsiderEmail);
 
     const meeting = await request(app.getHttpServer())
@@ -152,7 +155,7 @@ describe('Meeting files (e2e)', () => {
       .send({
         title: 'Files e2e',
         date: '2027-01-15T10:00:00.000Z',
-        participants: [participantEmail],
+        participants: [participantEmail, otherParticipantEmail],
       })
       .expect(201);
     meetingId = (meeting.body as { id: string }).id;
@@ -431,6 +434,96 @@ describe('Meeting files (e2e)', () => {
     });
   });
 
+  describe('deleting a file', () => {
+    const remove = (token: string, fileId: string) =>
+      request(app.getHttpServer())
+        .delete(`/meetings/${meetingId}/files/${fileId}`)
+        .set(auth(token));
+
+    async function listed(token: string, fileId: string) {
+      const res = await request(app.getHttpServer())
+        .get(`/meetings/${meetingId}/files`)
+        .set(auth(token))
+        .expect(200);
+      return (res.body as (FileBody & { canDelete: boolean })[]).find((f) => f.id === fileId);
+    }
+
+    it('tells each user whether they may delete a file', async () => {
+      const { file } = await uploadFile(participantToken, 'mine.pdf', pdf(256));
+
+      await expect(listed(participantToken, file.id)).resolves.toMatchObject({ canDelete: true });
+      await expect(listed(ownerToken, file.id)).resolves.toMatchObject({ canDelete: true });
+      await expect(listed(otherParticipantToken, file.id)).resolves.toMatchObject({
+        canDelete: false,
+      });
+    });
+
+    it.each([
+      ['uploader', () => participantToken],
+      ['meeting owner', () => ownerToken],
+    ])('the %s deletes it: gone from the list, links 404, objects removed', async (_r, token) => {
+      const { file } = await uploadFile(participantToken, 'to-delete.pdf', pdf(512));
+      const row = await prisma.meetingFile.findUniqueOrThrow({ where: { id: file.id } });
+      const earlier = (
+        await request(app.getHttpServer())
+          .get(`/meetings/${meetingId}/files/${file.id}/download`)
+          .set(auth(ownerToken))
+          .expect(200)
+      ).body as { url: string };
+
+      await remove(token(), file.id).expect(204);
+
+      await expect(listed(ownerToken, file.id)).resolves.toBeUndefined();
+      await request(app.getHttpServer())
+        .get(`/meetings/${meetingId}/files/${file.id}/download`)
+        .set(auth(ownerToken))
+        .expect(404);
+      // A URL signed before the deletion stops working too: the object is gone.
+      expect((await fetch(earlier.url)).status).toBe(404);
+      await expect(storage.head(row.storageKey)).resolves.toBeNull();
+      await expectNothingLeft(file.id);
+      await remove(token(), file.id).expect(404);
+    });
+
+    it('refuses another participant with 403 forbidden and keeps the file', async () => {
+      const { file } = await uploadFile(participantToken, 'keep.pdf', pdf(256));
+
+      const res = await remove(otherParticipantToken, file.id).expect(403);
+
+      expect(res.body).toMatchObject({ code: 'forbidden' });
+      await expect(listed(ownerToken, file.id)).resolves.toBeDefined();
+      expect(sha256(await downloadBytes(ownerToken, file.id))).toHaveLength(64);
+    });
+  });
+
+  describe('deleteAllForMeeting', () => {
+    it('removes every object of the meeting', async () => {
+      const other = await request(app.getHttpServer())
+        .post('/meetings')
+        .set(auth(ownerToken))
+        .send({ title: 'To be deleted', date: '2027-03-01T10:00:00.000Z', participants: [] })
+        .expect(201);
+      const otherId = (other.body as { id: string }).id;
+      const started = (
+        await request(app.getHttpServer())
+          .post(`/meetings/${otherId}/files`)
+          .set(auth(ownerToken))
+          .send({ name: 'a.pdf', size: 256, mimeType: 'application/pdf' })
+          .expect(201)
+      ).body as StartedUpload;
+      expect((await uploadToStorage(started.upload, pdf(256), 'application/pdf')).status).toBe(204);
+      await request(app.getHttpServer())
+        .post(`/meetings/${otherId}/files/${started.file.id}/complete`)
+        .set(auth(ownerToken))
+        .expect(200);
+      expect(await storage.listKeys(`meetings/${otherId}/`)).toHaveLength(1);
+
+      await app.get(MeetingFilesService).deleteAllForMeeting(otherId);
+
+      await expect(storage.listKeys(`meetings/${otherId}/`)).resolves.toEqual([]);
+    });
+  });
+
   it('returns 400 for invalid upload input', async () => {
     await startUpload(ownerToken, { name: '', size: 0, mimeType: 'pdf' }).expect(400);
   });
@@ -448,12 +541,15 @@ describe('Meeting files (e2e)', () => {
       ['POST', () => `/meetings/${meetingId}/files/${fileId}/complete`],
       ['GET', () => `/meetings/${meetingId}/files`],
       ['GET', () => `/meetings/${meetingId}/files/${fileId}/download`],
+      ['DELETE', () => `/meetings/${meetingId}/files/${fileId}`],
     ])('gets 404 for %s %s', async (method, path) => {
       const server = request(app.getHttpServer());
       const req =
         method === 'POST'
           ? server.post(path()).send({ name: 'x.pdf', size: 10, mimeType: 'application/pdf' })
-          : server.get(path());
+          : method === 'DELETE'
+            ? server.delete(path())
+            : server.get(path());
       await req.set(auth(outsiderToken)).expect(404);
     });
 
@@ -469,10 +565,17 @@ describe('Meeting files (e2e)', () => {
     ['POST', '/files'],
     ['GET', '/files'],
     ['GET', `/files/${randomUUID()}/download`],
+    ['DELETE', `/files/${randomUUID()}`],
   ])('returns 401 without a token for %s %s', async (method, suffix) => {
     const path = `/meetings/${randomUUID()}${suffix}`;
     const server = request(app.getHttpServer());
-    await (method === 'POST' ? server.post(path).send({}) : server.get(path)).expect(401);
+    const req =
+      method === 'POST'
+        ? server.post(path).send({})
+        : method === 'DELETE'
+          ? server.delete(path)
+          : server.get(path);
+    await req.expect(401);
   });
 
   it('returns 404 for a malformed meeting or file id', async () => {

@@ -10,5 +10,7 @@ import { MeetingFilesService } from './meeting-files.service.js';
   imports: [AuthModule, MeetingsModule, StorageModule],
   controllers: [MeetingFilesController],
   providers: [MeetingFilesService, AbandonedUploadsSweeper],
+  // For a future meeting deletion: deleteAllForMeeting() before the DB cascade.
+  exports: [MeetingFilesService],
 })
 export class MeetingFilesModule {}

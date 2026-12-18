@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import type { AuthUser } from '../auth/auth-user.js';
-import type { MeetingFile, MeetingFileKind, PreviewState } from '../generated/prisma/client.js';
+import type {
+  Meeting,
+  MeetingFile,
+  MeetingFileKind,
+  PreviewState,
+} from '../generated/prisma/client.js';
 import { MeetingsService } from '../meetings/meetings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService, type PresignedUpload } from '../storage/storage.service.js';
@@ -28,6 +33,8 @@ export interface MeetingFileDto {
   uploader: { id: string; email: string };
   uploadedAt: Date | null;
   createdAt: Date;
+  /** Whether the current user may delete the file: its uploader or the meeting owner. */
+  canDelete: boolean;
 }
 
 export interface StartedUpload {
@@ -78,7 +85,7 @@ export function uploadKeyFor(meetingId: string, fileId: string): string {
   return `meetings/${meetingId}/uploads/${fileId}`;
 }
 
-export function toFileDto(file: FileWithUploader): MeetingFileDto {
+export function toFileDto(file: FileWithUploader, canDelete: boolean): MeetingFileDto {
   return {
     id: file.id,
     meetingId: file.meetingId,
@@ -90,7 +97,13 @@ export function toFileDto(file: FileWithUploader): MeetingFileDto {
     uploader: file.uploader,
     uploadedAt: file.uploadedAt,
     createdAt: file.createdAt,
+    canDelete,
   };
+}
+
+/** The delete rule: the uploader or the meeting owner; other participants may not. */
+export function canDeleteFile(user: AuthUser, file: MeetingFile, meeting: Meeting): boolean {
+  return file.uploaderId === user.id || meeting.ownerId === user.id;
 }
 
 const fileNotFound = () => new NotFoundException('File not found');
@@ -143,7 +156,7 @@ export class MeetingFilesService {
       expiresIn: UPLOAD_TTL[kind],
     });
 
-    return { file: toFileDto(file), upload };
+    return { file: toFileDto(file, true), upload };
   }
 
   /**
@@ -162,7 +175,7 @@ export class MeetingFilesService {
       include: withUploader,
     });
     if (!file) throw fileNotFound();
-    if (file.uploadStatus === 'uploaded') return toFileDto(file);
+    if (file.uploadStatus === 'uploaded') return toFileDto(file, true);
 
     const uploadKey = uploadKeyFor(meetingId, file.id);
     const object = await this.storage.head(uploadKey);
@@ -176,7 +189,7 @@ export class MeetingFilesService {
     } catch (error) {
       // A concurrent complete may have finished and removed the upload object meanwhile.
       const current = await this.findFile(file.id);
-      if (current?.uploadStatus === 'uploaded') return toFileDto(current);
+      if (current?.uploadStatus === 'uploaded') return toFileDto(current, true);
       throw error;
     }
 
@@ -205,19 +218,19 @@ export class MeetingFilesService {
 
     const current = await this.findFile(file.id);
     if (!current || current.uploadStatus !== 'uploaded') throw fileNotFound();
-    return toFileDto(current);
+    return toFileDto(current, true);
   }
 
-  /** Uploaded files of a meeting, newest first. */
+  /** Uploaded files of a meeting, newest first, each with whether the user may delete it. */
   async list(user: AuthUser, meetingId: string): Promise<MeetingFileDto[]> {
-    await this.meetings.findOneForUser(user, meetingId);
+    const meeting = await this.meetings.findOneForUser(user, meetingId);
 
     const files = await this.prisma.meetingFile.findMany({
       where: { meetingId, uploadStatus: 'uploaded' },
       include: withUploader,
       orderBy: { uploadedAt: 'desc' },
     });
-    return files.map(toFileDto);
+    return files.map((file) => toFileDto(file, canDeleteFile(user, file, meeting)));
   }
 
   /** A short-lived URL that downloads the file under its original name. */
@@ -236,6 +249,46 @@ export class MeetingFilesService {
       expiresIn: DOWNLOAD_TTL,
     });
     return { url };
+  }
+
+  /**
+   * Deletes an uploaded file: the row first, so its links return 404 at once, then its objects
+   * (best effort: an object left after a storage error is unreachable, and meeting deletion
+   * removes the whole prefix). 404 for a meeting or file the user cannot see, 403 `forbidden` for
+   * a participant who is neither the uploader nor the meeting owner.
+   */
+  async remove(user: AuthUser, meetingId: string, fileId: string): Promise<void> {
+    const meeting = await this.meetings.findOneForUser(user, meetingId);
+    if (!uuid.safeParse(fileId).success) throw fileNotFound();
+
+    const file = await this.prisma.meetingFile.findFirst({
+      where: { id: fileId, meetingId, uploadStatus: 'uploaded' },
+    });
+    if (!file) throw fileNotFound();
+    if (!canDeleteFile(user, file, meeting)) throw fileError('forbidden');
+
+    const { count } = await this.prisma.meetingFile.deleteMany({ where: { id: file.id } });
+    if (count === 0) throw fileNotFound(); // deleted concurrently
+
+    const keys = new Set([file.storageKey, uploadKeyFor(meetingId, file.id)]);
+    if (file.previewKey) keys.add(file.previewKey);
+    try {
+      for (const key of await this.storage.listKeys(fileKeyPrefix(meetingId, file.id))) {
+        keys.add(key);
+      }
+    } catch (error) {
+      this.logger.warn(`Could not list objects of file ${file.id}: ${String(error)}`);
+    }
+    await this.deleteObjects([...keys]);
+  }
+
+  /**
+   * Removes every stored object of a meeting: files, uploads and previews. The DB cascade from
+   * `Meeting` removes the rows but never reaches the storage, so a meeting deletion must call
+   * this first and delete the meeting only when it succeeded.
+   */
+  async deleteAllForMeeting(meetingId: string): Promise<void> {
+    await this.storage.deletePrefix(`meetings/${meetingId}/`);
   }
 
   /**

@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import {
   ABANDONED_AFTER_MS,
+  canDeleteFile,
   fileKeyPrefix,
   MeetingFilesService,
   newStorageKey,
@@ -15,6 +16,8 @@ import {
 const alice = { id: '11111111-1111-4111-8111-111111111111', email: 'alice@example.com' };
 const bob = { id: '44444444-4444-4444-8444-444444444444', email: 'bob@example.com' };
 const carol = { id: '55555555-5555-4555-8555-555555555555', email: 'carol@example.com' };
+/** Another participant: may see and download, but not delete Bob's files. */
+const dave = { id: '66666666-6666-4666-8666-666666666666', email: 'dave@example.com' };
 const meetingId = '22222222-2222-4222-8222-222222222222';
 const fileId = '33333333-3333-4333-8333-333333333333';
 
@@ -22,7 +25,7 @@ const meeting = {
   id: meetingId,
   title: 'Sprint planning',
   date: new Date('2027-01-15T10:00:00.000Z'),
-  participants: [bob.email],
+  participants: [bob.email, dave.email],
   ownerId: alice.id,
   createdAt: new Date('2026-12-11T09:00:00.000Z'),
   updatedAt: new Date('2026-12-11T09:00:00.000Z'),
@@ -79,6 +82,7 @@ describe('MeetingFilesService', () => {
     detectMimeType: vi.fn(),
     readFirstBytes: vi.fn(),
     listKeys: vi.fn(),
+    deletePrefix: vi.fn(),
   };
 
   /** The meetings visibility rule: owner and participants see it, everyone else gets 404. */
@@ -92,7 +96,7 @@ describe('MeetingFilesService', () => {
 
   beforeEach(async () => {
     vi.resetAllMocks();
-    meetingVisibleTo(alice, bob);
+    meetingVisibleTo(alice, bob, dave);
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -115,7 +119,7 @@ describe('MeetingFilesService', () => {
     });
 
     it('maps a row to a DTO with a numeric size', () => {
-      expect(toFileDto(uploadedFile)).toEqual({
+      expect(toFileDto(uploadedFile, false)).toEqual({
         id: fileId,
         meetingId,
         name: 'Отчёт.pdf',
@@ -126,7 +130,16 @@ describe('MeetingFilesService', () => {
         uploader: { id: bob.id, email: bob.email },
         uploadedAt: uploadedFile.uploadedAt,
         createdAt: uploadedFile.createdAt,
+        canDelete: false,
       });
+    });
+
+    it.each([
+      ['the uploader', bob, true],
+      ['the meeting owner', alice, true],
+      ['another participant', dave, false],
+    ])('canDeleteFile: %s → %s', (_who, user, allowed) => {
+      expect(canDeleteFile(user, uploadedFile, meeting)).toBe(allowed);
     });
   });
 
@@ -310,7 +323,7 @@ describe('MeetingFilesService', () => {
       expect(storage.copy.mock.invocationCallOrder[0]).toBeLessThan(
         prisma.meetingFile.updateMany.mock.invocationCallOrder[0] ?? 0,
       );
-      expect(result).toEqual(toFileDto(uploadedFile));
+      expect(result).toEqual(toFileDto(uploadedFile, true));
     });
 
     it('accepts UTF-8 text without magic bytes for a .md file', async () => {
@@ -397,7 +410,7 @@ describe('MeetingFilesService', () => {
       prisma.meetingFile.updateMany.mockResolvedValue({ count: 0 });
 
       await expect(service.completeUpload(bob, meetingId, fileId)).resolves.toEqual(
-        toFileDto(uploadedFile),
+        toFileDto(uploadedFile, true),
       );
       expect(storage.delete).toHaveBeenCalledWith([copiedKey()]);
     });
@@ -407,7 +420,7 @@ describe('MeetingFilesService', () => {
       storage.delete.mockRejectedValue(new Error('storage down'));
 
       await expect(service.completeUpload(bob, meetingId, fileId)).resolves.toEqual(
-        toFileDto(uploadedFile),
+        toFileDto(uploadedFile, true),
       );
     });
 
@@ -416,7 +429,7 @@ describe('MeetingFilesService', () => {
       storage.copy.mockRejectedValue(new Error('NoSuchKey'));
 
       await expect(service.completeUpload(bob, meetingId, fileId)).resolves.toEqual(
-        toFileDto(uploadedFile),
+        toFileDto(uploadedFile, true),
       );
       expect(prisma.meetingFile.updateMany).not.toHaveBeenCalled();
     });
@@ -434,7 +447,7 @@ describe('MeetingFilesService', () => {
       prisma.meetingFile.findFirst.mockResolvedValue(uploadedFile);
 
       await expect(service.completeUpload(bob, meetingId, fileId)).resolves.toEqual(
-        toFileDto(uploadedFile),
+        toFileDto(uploadedFile, true),
       );
       expect(storage.head).not.toHaveBeenCalled();
       expect(storage.copy).not.toHaveBeenCalled();
@@ -537,9 +550,10 @@ describe('MeetingFilesService', () => {
 
   describe('list', () => {
     it.each([
-      ['owner', alice],
-      ['participant', bob],
-    ])('returns uploaded files, newest first, to the %s', async (_role, user) => {
+      ['owner', alice, true],
+      ['uploader', bob, true],
+      ['another participant', dave, false],
+    ])('returns uploaded files, newest first, to the %s', async (_role, user, canDelete) => {
       prisma.meetingFile.findMany.mockResolvedValue([uploadedFile]);
 
       const result = await service.list(user, meetingId);
@@ -549,12 +563,113 @@ describe('MeetingFilesService', () => {
         include: { uploader: { select: { id: true, email: true } } },
         orderBy: { uploadedAt: 'desc' },
       });
-      expect(result).toEqual([toFileDto(uploadedFile)]);
+      expect(result).toEqual([toFileDto(uploadedFile, canDelete)]);
     });
 
     it('returns 404 to an outsider', async () => {
       await expect(service.list(carol, meetingId)).rejects.toBeInstanceOf(NotFoundException);
       expect(prisma.meetingFile.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('remove', () => {
+    function fileExists(
+      file: Omit<typeof uploadedFile, 'previewKey'> & { previewKey: string | null } = uploadedFile,
+    ) {
+      prisma.meetingFile.findFirst.mockResolvedValue(file);
+      prisma.meetingFile.deleteMany.mockResolvedValue({ count: 1 });
+      storage.listKeys.mockResolvedValue([uploadedFile.storageKey]);
+      storage.delete.mockResolvedValue(undefined);
+    }
+
+    it.each([
+      ['uploader', bob],
+      ['meeting owner', alice],
+    ])('lets the %s delete: the row first, then the objects', async (_role, user) => {
+      fileExists({ ...uploadedFile, previewKey: `meetings/${meetingId}/previews/${fileId}.webp` });
+
+      await expect(service.remove(user, meetingId, fileId)).resolves.toBeUndefined();
+
+      expect(prisma.meetingFile.findFirst).toHaveBeenCalledWith({
+        where: { id: fileId, meetingId, uploadStatus: 'uploaded' },
+      });
+      expect(prisma.meetingFile.deleteMany).toHaveBeenCalledWith({ where: { id: fileId } });
+      expect(storage.listKeys).toHaveBeenCalledWith(fileKeyPrefix(meetingId, fileId));
+      expect(storage.delete).toHaveBeenCalledWith([
+        uploadedFile.storageKey,
+        uploadKeyFor(meetingId, fileId),
+        `meetings/${meetingId}/previews/${fileId}.webp`,
+      ]);
+      expect(prisma.meetingFile.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
+        storage.delete.mock.invocationCallOrder[0] ?? 0,
+      );
+    });
+
+    it('returns 403 forbidden to another participant and deletes nothing', async () => {
+      fileExists();
+
+      const error = await service.remove(dave, meetingId, fileId).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(403);
+      expect((error as HttpException).getResponse()).toMatchObject({ code: 'forbidden' });
+      expect(prisma.meetingFile.deleteMany).not.toHaveBeenCalled();
+      expect(storage.delete).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 to an outsider without looking for the file', async () => {
+      await expect(service.remove(carol, meetingId, fileId)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prisma.meetingFile.findFirst).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a missing or pending file', fileId],
+      ['a malformed id', 'nope'],
+    ])('returns 404 for %s', async (_case, id) => {
+      prisma.meetingFile.findFirst.mockResolvedValue(null);
+
+      await expect(service.remove(alice, meetingId, id)).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.meetingFile.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 when a concurrent delete removed the row first', async () => {
+      fileExists();
+      prisma.meetingFile.deleteMany.mockResolvedValue({ count: 0 });
+
+      await expect(service.remove(bob, meetingId, fileId)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(storage.delete).not.toHaveBeenCalled();
+    });
+
+    it('succeeds when storage fails after the row is gone', async () => {
+      fileExists();
+      storage.listKeys.mockRejectedValue(new Error('storage down'));
+      storage.delete.mockRejectedValue(new Error('storage down'));
+
+      await expect(service.remove(bob, meetingId, fileId)).resolves.toBeUndefined();
+      expect(storage.delete).toHaveBeenCalledWith([
+        uploadedFile.storageKey,
+        uploadKeyFor(meetingId, fileId),
+      ]);
+    });
+  });
+
+  describe('deleteAllForMeeting', () => {
+    it('removes everything under the meeting prefix', async () => {
+      storage.deletePrefix.mockResolvedValue(undefined);
+
+      await service.deleteAllForMeeting(meetingId);
+
+      expect(storage.deletePrefix).toHaveBeenCalledWith(`meetings/${meetingId}/`);
+    });
+
+    it('fails when storage fails, so the meeting is not deleted', async () => {
+      storage.deletePrefix.mockRejectedValue(new Error('storage down'));
+
+      await expect(service.deleteAllForMeeting(meetingId)).rejects.toThrow('storage down');
     });
   });
 

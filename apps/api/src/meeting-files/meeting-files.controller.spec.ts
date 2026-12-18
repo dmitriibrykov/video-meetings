@@ -1,4 +1,4 @@
-import { HttpStatus, NotFoundException } from '@nestjs/common';
+import { HttpException, HttpStatus, NotFoundException } from '@nestjs/common';
 import { GUARDS_METADATA, HTTP_CODE_METADATA } from '@nestjs/common/constants.js';
 import { Test } from '@nestjs/testing';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
@@ -20,6 +20,7 @@ const fileDto = {
   uploader: alice,
   uploadedAt: new Date('2026-12-16T10:01:00.000Z'),
   createdAt: new Date('2026-12-16T10:00:00.000Z'),
+  canDelete: true,
 };
 
 function httpCodeOf(method: keyof MeetingFilesController): number | undefined {
@@ -37,6 +38,7 @@ describe('MeetingFilesController', () => {
     completeUpload: vi.fn(),
     list: vi.fn(),
     downloadUrl: vi.fn(),
+    remove: vi.fn(),
   };
 
   beforeEach(async () => {
@@ -112,6 +114,24 @@ describe('MeetingFilesController', () => {
         url: 'http://s3/signed',
       });
       expect(files.downloadUrl).toHaveBeenCalledWith(alice, meetingId, fileId);
+    });
+  });
+
+  describe('remove', () => {
+    it('deletes the file and responds with 204', async () => {
+      files.remove.mockResolvedValue(undefined);
+
+      await expect(controller.remove(alice, meetingId, fileId)).resolves.toBeUndefined();
+      expect(files.remove).toHaveBeenCalledWith(alice, meetingId, fileId);
+      expect(httpCodeOf('remove')).toBe(HttpStatus.NO_CONTENT);
+    });
+
+    it('propagates 403 forbidden', async () => {
+      files.remove.mockRejectedValue(new HttpException({ code: 'forbidden' }, 403));
+
+      await expect(controller.remove(alice, meetingId, fileId)).rejects.toBeInstanceOf(
+        HttpException,
+      );
     });
   });
 });
