@@ -80,7 +80,9 @@ async function FileList({ files }: { files: MeetingFile[] }) {
             </p>
             <p className="text-sm text-muted [overflow-wrap:anywhere]">{file.uploader.email}</p>
           </div>
-          {/* A plain link: the Route Handler redirects to a fresh presigned URL on each click. */}
+          {/* A plain link: the Route Handler redirects to a fresh presigned URL on each click. No
+              `download` attribute: storage sends `Content-Disposition: attachment` anyway, and
+              with it a 404 or the sign-in redirect would be saved as a file. */}
           <a
             aria-label={t('download', { name: file.name })}
             // 44px below `md` (touch target size), like the other controls of the panel.
@@ -89,7 +91,6 @@ async function FileList({ files }: { files: MeetingFile[] }) {
               isIconOnly: true,
               className: 'shrink-0 max-md:size-11',
             })}
-            download
             href={`/${locale}/meetings/${file.meetingId}/files/${file.id}/download`}
             title={t('download', { name: file.name })}
           >

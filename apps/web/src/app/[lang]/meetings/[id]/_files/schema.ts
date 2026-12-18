@@ -23,15 +23,23 @@ export type FilesErrorCode =
   | 'corruptedRequest';
 
 /** What the client tells the api about a file before uploading it. Mirrors `createFileSchema`. */
-export const fileMetaSchema = z.object({
-  name: z.string().trim().min(1, 'invalidInput').max(FILE_NAME_MAX_LENGTH, 'invalidInput'),
-  size: z.int('invalidInput').positive('fileEmpty').max(MAX_FILE_SIZE, 'fileTooLarge'),
-  mimeType: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .max(255, 'invalidInput')
-    .regex(/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/, 'invalidInput'),
-});
+export const fileMetaSchema = z.object(
+  {
+    name: z
+      .string('invalidInput')
+      .trim()
+      .min(1, 'invalidInput')
+      .max(FILE_NAME_MAX_LENGTH, 'invalidInput'),
+    size: z.int('invalidInput').positive('fileEmpty').max(MAX_FILE_SIZE, 'fileTooLarge'),
+    mimeType: z
+      .string('invalidInput')
+      .trim()
+      .toLowerCase()
+      .max(255, 'invalidInput')
+      .regex(/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/, 'invalidInput'),
+  },
+  // Every message is a `FilesErrorCode`, even for a request that is not an object at all.
+  'invalidInput',
+);
 
 export type FileMeta = z.input<typeof fileMetaSchema>;

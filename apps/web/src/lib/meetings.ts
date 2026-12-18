@@ -1,8 +1,8 @@
 import 'server-only';
 
 import { cache } from 'react';
-import { z } from 'zod';
 import { apiFetch } from './dal';
+import { isUuid } from './meeting-files';
 
 /** A meeting as the api returns it (`apps/api/src/meetings`); dates are ISO 8601 strings. */
 export interface Meeting {
@@ -14,8 +14,6 @@ export interface Meeting {
   createdAt: string;
   updatedAt: string;
 }
-
-const uuid = z.uuid();
 
 /**
  * `GET /meetings`: the meetings the user owns or is invited to. Redirects to sign-in without a
@@ -36,10 +34,11 @@ export type MeetingResult =
 
 /**
  * `GET /meetings/:id`. A malformed id never reaches the api. Redirects to sign-in without a
- * valid session. Memoized per request, so the page and its sections can share one call.
+ * valid session. Memoized per request, so a second caller in the same render (e.g. metadata)
+ * would not hit the api again.
  */
 export const getMeeting = cache(async (id: string): Promise<MeetingResult> => {
-  if (!uuid.safeParse(id).success) return { status: 'notFound' };
+  if (!isUuid(id)) return { status: 'notFound' };
 
   const response = await apiFetch(`/meetings/${id}`);
   if (response?.status === 404) return { status: 'notFound' };

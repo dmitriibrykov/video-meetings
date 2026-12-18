@@ -7,8 +7,8 @@ import { getMeeting } from '@/lib/meetings';
 import { FilesPanel, FilesPanelSkeleton } from '../_files/files-panel';
 
 /**
- * The meeting's title, date, files panel and participants. Calls the api on every request, so it renders
- * inside `<Suspense>`. A missing, foreign or malformed id ends in the 404 page; without a valid
+ * The meeting's title, date, files panel and participants. Calls the api on every request, so it
+ * renders inside `<Suspense>`. A missing, foreign or malformed id ends in the 404 page; without a valid
  * session `apiFetch` redirects to sign-in.
  */
 export async function MeetingDetails({ id }: { id: Promise<string> }) {

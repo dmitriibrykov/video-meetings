@@ -32,10 +32,17 @@ export function FileUpload({ meetingId }: { meetingId: string }) {
   const [announcement, setAnnouncement] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const xhrRef = useRef<XMLHttpRequest | null>(null);
+  // Set by cancel (or leaving the page) before the XHR exists, i.e. while `startUpload` runs.
+  const canceledRef = useRef(false);
   const alertRef = useRef<HTMLDivElement>(null);
 
+  const cancel = () => {
+    canceledRef.current = true;
+    xhrRef.current?.abort();
+  };
+
   // Leaving the page cancels a running upload; the api sweeps the pending record later.
-  useEffect(() => () => xhrRef.current?.abort(), []);
+  useEffect(() => cancel, []);
 
   useEffect(() => {
     if (state.phase === 'error') alertRef.current?.focus();
@@ -53,6 +60,7 @@ export function FileUpload({ meetingId }: { meetingId: string }) {
     if (file.size === 0) return fail('fileEmpty');
     if (file.size > MAX_FILE_SIZE) return fail('fileTooLarge');
 
+    canceledRef.current = false;
     setState({ phase: 'uploading', name: file.name, percent: 0 });
     setAnnouncement(t('started', { name: file.name }));
 
@@ -64,15 +72,18 @@ export function FileUpload({ meetingId }: { meetingId: string }) {
     if ('error' in started) return fail(started.error);
 
     let lastMilestone = 0;
-    const result = await sendToStorage(started.upload, file, xhrRef, (percent) => {
-      setState({ phase: 'uploading', name: file.name, percent });
-      // Screen readers hear every 25 %, not every progress event.
-      const milestone = Math.floor(percent / 25) * 25;
-      if (milestone > lastMilestone && milestone < 100) {
-        lastMilestone = milestone;
-        setAnnouncement(t('progress', { name: file.name, percent: milestone }));
-      }
-    });
+    // Canceled while `startUpload` ran: never start the XHR.
+    const result = canceledRef.current
+      ? 'aborted'
+      : await sendToStorage(started.upload, file, xhrRef, (percent) => {
+          setState({ phase: 'uploading', name: file.name, percent });
+          // Screen readers hear every 25 %, not every progress event.
+          const milestone = Math.floor(percent / 25) * 25;
+          if (milestone > lastMilestone && milestone < 100) {
+            lastMilestone = milestone;
+            setAnnouncement(t('progress', { name: file.name, percent: milestone }));
+          }
+        });
     if (result === 'aborted') {
       setState({ phase: 'idle' });
       setAnnouncement(t('canceled', { name: file.name }));
@@ -138,7 +149,7 @@ export function FileUpload({ meetingId }: { meetingId: string }) {
               aria-label={t('cancel', { name: state.name })}
               className="shrink-0 max-md:size-11"
               variant="tertiary"
-              onPress={() => xhrRef.current?.abort()}
+              onPress={cancel}
             >
               <X aria-hidden className="size-4" />
             </Button>
