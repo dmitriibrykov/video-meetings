@@ -32,11 +32,11 @@ Decisions this plan relies on:
 
 **Tasks:**
 
-- [ ] Add a `/[lang]/meetings/[id]` page (server) behind the DAL. It shows the title, date and participants, and calls `notFound()` when the api returns 404 or the id is malformed. Make the dashboard meeting cards link to it.
-- [ ] Add `src/lib/meeting-files.ts` (the `MeetingFile` type and `getMeetingFiles()` through `apiFetch`) and Server Actions that start an upload, complete it and get a download URL. The token never leaves the server.
-- [ ] Add a files panel (client): a file picker, an upload straight to the presigned URL with a progress bar (XHR), a completion call, then `refresh()`. Show the list with type icon, name, size, uploader email and date, and a download button.
-- [ ] Translate all new text into `en` and `ru`. Add an empty state for a meeting with no files.
-- [ ] Check the page with the `ui-ux-pro-max` skill and Playwright: open from the dashboard, upload a PDF and a 500 MB MP4 with progress, download, 404 for a stranger's meeting, redirect to sign-in when signed out. Update `apps/web/CLAUDE.md` (Structure).
+- [x] Add a `/[lang]/meetings/[id]` page (server) behind the DAL. It shows the title, date and participants, and calls `notFound()` when the api returns 404 or the id is malformed. Make the dashboard meeting cards link to it.
+- [x] Add `src/lib/meeting-files.ts` (the `MeetingFile` type and `getMeetingFiles()` through `apiFetch`) and Server Actions that start an upload, complete it and get a download URL. The token never leaves the server.
+- [x] Add a files panel (client): a file picker, an upload straight to the presigned URL with a progress bar (XHR), a completion call, then `refresh()`. Show the list with type icon, name, size, uploader email and date, and a download button.
+- [x] Translate all new text into `en` and `ru`. Add an empty state for a meeting with no files.
+- [x] Check the page with the `ui-ux-pro-max` skill and Playwright: open from the dashboard, upload a PDF and a 500 MB MP4 with progress, download, 404 for a stranger's meeting, redirect to sign-in when signed out. Update `apps/web/CLAUDE.md` (Structure).
 
 **When ready:** In the browser, the owner and an invited participant can each upload a file from the meeting page and see it in the list with the correct metadata. The download returns the original file. A 500 MB MP4 uploads with visible progress. A missing or foreign meeting shows 404, and a signed-out user is sent to sign-in. Checking the page HTML and the JS bundles shows no access token.
 

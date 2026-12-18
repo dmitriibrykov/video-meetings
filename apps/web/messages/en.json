@@ -75,7 +75,6 @@
     },
     "greeting": "Hi, {email}!",
     "subtitle": "Here is what is happening with your meetings.",
-    "logout": "Log out",
     "loadError": {
       "title": "Could not load your meetings",
       "description": "The server is unavailable or something went wrong. Please reload the page in a moment."
@@ -118,6 +117,66 @@
         "unexpected": "Something went wrong on our side. Please try again.",
         "corruptedRequest": "The request was corrupted. Please reload the page and try again."
       }
+    }
+  },
+  "header": {
+    "logout": "Log out"
+  },
+  "notFound": {
+    "metadata": {
+      "title": "Not found"
+    },
+    "title": "Page not found",
+    "description": "This page does not exist, or you do not have access to it.",
+    "home": "Go to your meetings"
+  },
+  "meeting": {
+    "metadata": {
+      "title": "Meeting"
+    },
+    "back": "All meetings",
+    "loadError": {
+      "title": "Could not load the meeting",
+      "description": "The server is unavailable or something went wrong. Please reload the page in a moment."
+    },
+    "participants": {
+      "title": "Participants",
+      "description": "{count, plural, =0 {Nobody is invited yet} one {# person invited} other {# people invited}}"
+    },
+    "files": {
+      "title": "Files",
+      "description": "Documents and recordings of this meeting",
+      "listLabel": "Meeting files",
+      "download": "Download {name}",
+      "loadError": {
+        "title": "Could not load the files",
+        "description": "The server is unavailable or something went wrong. Please reload the page in a moment."
+      },
+      "upload": {
+        "choose": "Upload a file",
+        "hint": "Up to 2 GB",
+        "uploading": "Uploading {name}",
+        "finishing": "Saving {name}…",
+        "cancel": "Cancel uploading {name}",
+        "started": "Uploading {name}",
+        "progress": "{name}: {percent}% uploaded",
+        "done": "{name} uploaded",
+        "canceled": "Upload of {name} canceled",
+        "errorTitle": "Could not upload the file"
+      },
+      "errors": {
+        "fileEmpty": "The file is empty.",
+        "fileTooLarge": "The file is too large. The limit is 2 GB.",
+        "invalidInput": "This file cannot be uploaded. Check its name and type and try again.",
+        "notFound": "The meeting or the file no longer exists. Reload the page.",
+        "uploadFailed": "The upload was interrupted. Check your connection and try again.",
+        "uploadIncomplete": "The file did not reach the storage completely. Please try again.",
+        "serverUnavailable": "The server is unavailable. Please try again in a moment.",
+        "unexpected": "Something went wrong on our side. Please try again.",
+        "corruptedRequest": "The request was corrupted. Please reload the page and try again."
+      },
+      "emptyTitle": "No files yet",
+      "emptyDescription": "Upload documents or recordings, and everyone in the meeting will find them here."
     }
   }
 }

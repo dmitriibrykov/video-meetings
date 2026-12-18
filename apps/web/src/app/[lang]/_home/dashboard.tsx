@@ -1,6 +1,7 @@
 import { Alert, Card, Skeleton } from '@heroui/react';
 import { CalendarDays, Users } from 'lucide-react';
 import { getFormatter, getTranslations } from 'next-intl/server';
+import { Link } from '@/i18n/navigation';
 import { verifySession } from '@/lib/dal';
 import { getMeetings, type Meeting } from '@/lib/meetings';
 import { CreateMeeting } from './create-meeting';
@@ -82,14 +83,22 @@ async function MeetingsOverview({ meetings }: { meetings: Meeting[] }) {
           ) : (
             <ul className="flex flex-col divide-y divide-border">
               {latest.map((meeting) => (
-                <li key={meeting.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+                <li
+                  key={meeting.id}
+                  className="relative -mx-2 flex items-start gap-3 rounded-xl px-2 py-3 hover:bg-default/60 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-focus"
+                >
                   <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-soft-foreground">
                     <CalendarDays aria-hidden className="size-5" />
                   </div>
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <p className="truncate font-medium" title={meeting.title}>
+                    {/* The link's overlay makes the whole row clickable; its text is the title. */}
+                    <Link
+                      className="truncate font-medium outline-none after:absolute after:inset-0 after:rounded-xl"
+                      href={`/meetings/${meeting.id}`}
+                      title={meeting.title}
+                    >
                       {meeting.title}
-                    </p>
+                    </Link>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-muted">
                       <time dateTime={meeting.date}>
                         {format.dateTime(new Date(meeting.date), {
