@@ -4,6 +4,7 @@ import { MeetingsService } from '../meetings/meetings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import {
+  ABANDONED_AFTER_MS,
   fileKeyPrefix,
   MeetingFilesService,
   newStorageKey,
@@ -58,6 +59,7 @@ describe('MeetingFilesService', () => {
   let service: MeetingFilesService;
 
   const prisma = {
+    $queryRaw: vi.fn(),
     meetingFile: {
       create: vi.fn(),
       findFirst: vi.fn(),
@@ -76,6 +78,7 @@ describe('MeetingFilesService', () => {
     delete: vi.fn(),
     detectMimeType: vi.fn(),
     readFirstBytes: vi.fn(),
+    listKeys: vi.fn(),
   };
 
   /** The meetings visibility rule: owner and participants see it, everyone else gets 404. */
@@ -475,6 +478,60 @@ describe('MeetingFilesService', () => {
         NotFoundException,
       );
       expect(prisma.meetingFile.findFirst).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('removeAbandonedUploads', () => {
+    const now = new Date('2026-12-18T12:00:00.000Z');
+    const stale = [
+      { id: fileId, meetingId, storageKey: `${fileKeyPrefix(meetingId, fileId)}initial` },
+      { id: 'f2', meetingId: 'm2', storageKey: 'meetings/m2/files/f2' },
+    ];
+
+    it('waits for the longest upload window plus a margin', () => {
+      expect(ABANDONED_AFTER_MS).toBe(75 * 60 * 1000);
+    });
+
+    it('removes stale pending rows first, then all their objects', async () => {
+      prisma.$queryRaw.mockResolvedValue(stale);
+      storage.listKeys.mockImplementation((prefix: string) =>
+        Promise.resolve(prefix === fileKeyPrefix(meetingId, fileId) ? [`${prefix}crashed`] : []),
+      );
+      storage.delete.mockResolvedValue(undefined);
+
+      await expect(service.removeAbandonedUploads(now)).resolves.toBe(2);
+
+      const [strings, ...values] = prisma.$queryRaw.mock.calls[0] as [string[], ...unknown[]];
+      const sql = strings.join('?');
+      expect(sql).toMatch(/DELETE FROM meeting_files/);
+      expect(sql).toMatch(/upload_status = 'pending'/);
+      expect(sql).toMatch(/SKIP LOCKED/);
+      expect(values).toContainEqual(new Date(now.getTime() - ABANDONED_AFTER_MS));
+      expect(storage.delete).toHaveBeenCalledWith([
+        uploadKeyFor(meetingId, fileId),
+        stale[0]!.storageKey,
+        `${fileKeyPrefix(meetingId, fileId)}crashed`,
+        'meetings/m2/uploads/f2',
+        'meetings/m2/files/f2',
+      ]);
+      expect(prisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        storage.delete.mock.invocationCallOrder[0] ?? 0,
+      );
+    });
+
+    it('does nothing more when no upload is abandoned', async () => {
+      prisma.$queryRaw.mockResolvedValue([]);
+
+      await expect(service.removeAbandonedUploads(now)).resolves.toBe(0);
+      expect(storage.delete).not.toHaveBeenCalled();
+    });
+
+    it('still reports the removed rows when storage fails', async () => {
+      prisma.$queryRaw.mockResolvedValue(stale);
+      storage.listKeys.mockResolvedValue([]);
+      storage.delete.mockRejectedValue(new Error('storage down'));
+
+      await expect(service.removeAbandonedUploads(now)).resolves.toBe(2);
     });
   });
 

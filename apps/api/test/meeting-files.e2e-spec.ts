@@ -6,6 +6,10 @@ import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { FILE_TYPES } from '../src/meeting-files/file-kinds.js';
+import {
+  ABANDONED_AFTER_MS,
+  MeetingFilesService,
+} from '../src/meeting-files/meeting-files.service.js';
 import { StorageService } from '../src/storage/storage.service.js';
 import { pdf, SAMPLES } from './file-samples.js';
 
@@ -394,6 +398,37 @@ describe('Meeting files (e2e)', () => {
         await expectNothingLeft(fileId);
       },
     );
+  });
+
+  describe('abandoned uploads', () => {
+    /** Starts an upload and sends the bytes, but never completes it. */
+    async function abandon(name: string) {
+      const bytes = pdf(256);
+      const started = (
+        await startUpload(ownerToken, { name, size: bytes.length, mimeType: 'application/pdf' })
+      ).body as StartedUpload;
+      expect((await uploadToStorage(started.upload, bytes, 'application/pdf')).status).toBe(204);
+      return started.file.id;
+    }
+
+    it('removes old pending uploads with their objects and keeps everything else', async () => {
+      const old = await abandon('old.pdf');
+      const fresh = await abandon('fresh.pdf');
+      const { file: completed } = await uploadFile(ownerToken, 'kept.pdf', pdf(256));
+      const longAgo = new Date(Date.now() - ABANDONED_AFTER_MS - 60_000);
+      await prisma.meetingFile.updateMany({
+        where: { id: { in: [old, completed.id] } },
+        data: { createdAt: longAgo },
+      });
+
+      const removed = await app.get(MeetingFilesService).removeAbandonedUploads();
+
+      expect(removed).toBeGreaterThanOrEqual(1);
+      await expectNothingLeft(old);
+      await expect(prisma.meetingFile.count({ where: { id: fresh } })).resolves.toBe(1);
+      await expect(storage.head(`meetings/${meetingId}/uploads/${fresh}`)).resolves.not.toBeNull();
+      expect(sha256(await downloadBytes(ownerToken, completed.id))).toHaveLength(64);
+    });
   });
 
   it('returns 400 for invalid upload input', async () => {

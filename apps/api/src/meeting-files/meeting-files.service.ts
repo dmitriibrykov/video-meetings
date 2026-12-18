@@ -37,6 +37,14 @@ export interface StartedUpload {
 
 /** Seconds a presigned upload is valid. A 2 GB recording on a slow link needs longer. */
 const UPLOAD_TTL: Record<MeetingFileKind, number> = { document: 15 * 60, recording: 60 * 60 };
+/**
+ * A pending upload older than this is abandoned: its presigned POST expired long ago (the longest
+ * window plus a margin for a slow `complete`).
+ */
+export const ABANDONED_AFTER_MS = (Math.max(...Object.values(UPLOAD_TTL)) + 15 * 60) * 1000;
+/** Abandoned uploads removed per sweep; the next sweep takes the rest. */
+const SWEEP_BATCH = 500;
+
 /** Seconds a download URL is valid; every download asks for a fresh one. */
 const DOWNLOAD_TTL = 5 * 60;
 
@@ -228,6 +236,49 @@ export class MeetingFilesService {
       expiresIn: DOWNLOAD_TTL,
     });
     return { url };
+  }
+
+  /**
+   * Removes uploads that never completed, with whatever they stored. The rows go first, in one
+   * statement guarded by `upload_status = 'pending'`, so a late `complete` either wins (and the
+   * row is kept) or finds no row and drops its copy; several api instances never take the same
+   * row. Objects of the removed rows are deleted afterwards; a storage failure only leaks objects
+   * under the meeting's prefix, which meeting deletion removes. Returns how many rows were removed.
+   */
+  async removeAbandonedUploads(now = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - ABANDONED_AFTER_MS);
+    const removed = await this.prisma.$queryRaw<
+      { id: string; meetingId: string; storageKey: string }[]
+    >`
+      DELETE FROM meeting_files
+      WHERE id IN (
+        SELECT id FROM meeting_files
+        WHERE upload_status = 'pending' AND created_at < ${cutoff}
+        ORDER BY created_at
+        LIMIT ${SWEEP_BATCH}
+        FOR UPDATE SKIP LOCKED
+      )
+      AND upload_status = 'pending'
+      RETURNING id, meeting_id AS "meetingId", storage_key AS "storageKey"`;
+    if (removed.length === 0) return 0;
+
+    try {
+      const keys = new Set<string>();
+      for (const file of removed) {
+        keys.add(uploadKeyFor(file.meetingId, file.id));
+        keys.add(file.storageKey);
+        // Copies left by a `complete` that crashed between the copy and the row update.
+        for (const key of await this.storage.listKeys(fileKeyPrefix(file.meetingId, file.id))) {
+          keys.add(key);
+        }
+      }
+      await this.storage.delete([...keys]);
+    } catch (error) {
+      this.logger.error(
+        `Removed ${removed.length} abandoned upload(s) but not all their objects: ${String(error)}`,
+      );
+    }
+    return removed.length;
   }
 
   private findFile(id: string): Promise<FileWithUploader | null> {

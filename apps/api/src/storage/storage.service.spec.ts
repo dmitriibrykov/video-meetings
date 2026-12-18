@@ -215,6 +215,12 @@ describe('StorageService', () => {
 
       await expect(storage.delete(['k'])).rejects.toThrow(/AccessDenied/);
     });
+
+    it('treats a missing key as deleted (Garage reports NoSuchKey)', async () => {
+      s3.on(DeleteObjectsCommand).resolves({ Errors: [{ Key: 'k', Code: 'NoSuchKey' }] });
+
+      await expect(storage.delete(['k'])).resolves.toBeUndefined();
+    });
   });
 
   describe('deletePrefix', () => {

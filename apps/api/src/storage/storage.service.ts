@@ -187,10 +187,12 @@ export class StorageService implements OnModuleDestroy {
           Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
         }),
       );
-      if (res.Errors?.length) {
-        const first = res.Errors[0];
+      // AWS reports a missing key as deleted; Garage reports it as NoSuchKey. Both mean "gone".
+      const errors = (res.Errors ?? []).filter((error) => error.Code !== 'NoSuchKey');
+      if (errors.length) {
+        const first = errors[0];
         throw new Error(
-          `Failed to delete ${res.Errors.length} object(s), e.g. ${first?.Key}: ${first?.Code}`,
+          `Failed to delete ${errors.length} object(s), e.g. ${first?.Key}: ${first?.Code}`,
         );
       }
     }
