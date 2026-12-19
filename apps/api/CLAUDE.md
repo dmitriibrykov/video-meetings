@@ -62,4 +62,4 @@ npm run prisma:studio -w api    # browse the data
 
 ## Files upload
 
-Use this research for it: @../../docs/research-meeting-files.md
+If you work on files upload, use this research for it: docs/research-meeting-files.md
