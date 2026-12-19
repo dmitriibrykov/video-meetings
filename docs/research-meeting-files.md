@@ -528,7 +528,7 @@ src/lib/meeting-files.ts         # MeetingFile type, getMeetingFiles(meetingId) 
 - **Cache Components**: the details and the file list read request data through the DAL, so they render inside `<Suspense>` with skeletons. This is the same pattern as `Dashboard`. `notFound()` is called inside the suspended component, and the api's 404 and malformed ids both lead there.
 - **List refresh after upload or delete**: call `refresh()` from `next/cache` inside the Server Action (as `createMeeting` does). The server components re-render with the new list. The PRD does not ask for live updates.
 - **`pending` previews**: when the list contains a `pending` row, the client panel can call `router.refresh()` every 5 s until no row is `pending` (with a cap, e.g. 2 minutes). This is cheap and makes the "thumbnail within 60 s" experience work without a reload. Optional: the PRD only requires that a reload shows the state.
-- **Drag-and-drop + picker** (Phase 4): React Aria, which HeroUI v3 is built on, has `DropZone` and `FileTrigger`. Both are accessible: the drop zone can be reached with the keyboard and has a visually hidden "paste" and file-picker fallback. Check whether HeroUI v3 re-exports them (`../../node_modules/@heroui/react/docs/llms.txt`), and use `react-aria-components` directly only if it does not.
+- **Drag-and-drop + picker** (Phase 4): React Aria, which HeroUI v3 is built on, has `DropZone` and `FileTrigger`. Both are accessible: the drop zone can be reached with the keyboard and has a visually hidden "paste" and file-picker fallback. HeroUI v3.2 does not re-export them, so the web depends on `react-aria-components` directly for these two (decided in Phase 4).
 - **Client pre-validation** (Phase 4): reuse the same extension-to-kind map and limits as the api, mirrored in `_files/file-kinds.ts`, as the web Zod schemas mirror the api. Do not create `packages/*` just for this table, unless more shared types appear.
 - **Progress and errors announced**: a visually hidden `aria-live="polite"` region updated at milestones (start, every 25 %, done) rather than on every event, so screen readers are not flooded. Errors: `role="alert"`, following the `Alert` convention in `apps/web/CLAUDE.md`. Use a native `<progress>` or HeroUI's `ProgressBar`, which has an accessible name and `aria-valuenow`.
 - **Viewer** (Phase 6): a HeroUI `Modal` (focus trap and Escape come from React Aria) with `<img alt={name}>` for images and PDFs; `<video controls preload="metadata" poster={previewUrl} src={mediaHref}>` and `<audio controls preload="metadata" src={mediaHref}>`. Use `preload="metadata"` so that opening the modal does not start downloading a 2 GB file.
@@ -552,15 +552,15 @@ src/lib/meeting-files.ts         # MeetingFile type, getMeetingFiles(meetingId) 
 
 ## 10. New dependencies
 
-| App       | Package                                                                                                                  | Why                                                     |
-| --------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
-| api       | `@aws-sdk/client-s3`, `@aws-sdk/s3-presigned-post`, `@aws-sdk/s3-request-presigner`                                      | S3 operations, POST policy, presigned GET               |
-| api       | `file-type`, `@tokenizer/s3`                                                                                             | Content-based type detection                            |
-| api       | `@nestjs/schedule`                                                                                                       | Sweeper and preview poller (first-party)                |
-| api       | `sharp`                                                                                                                  | Image thumbnails, normalization of all previews to WebP |
-| api (dev) | `aws-sdk-client-mock`                                                                                                    | Unit tests                                              |
-| system    | `ffmpeg`, `poppler-utils` (`pdftoppm`)                                                                                   | Video posters, PDF first page                           |
-| web       | none (React Aria `DropZone`/`FileTrigger` come with HeroUI; `react-aria-components` only if HeroUI does not export them) |                                                         |
+| App       | Package                                                                             | Why                                                     |
+| --------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| api       | `@aws-sdk/client-s3`, `@aws-sdk/s3-presigned-post`, `@aws-sdk/s3-request-presigner` | S3 operations, POST policy, presigned GET               |
+| api       | `file-type`, `@tokenizer/s3`                                                        | Content-based type detection                            |
+| api       | `@nestjs/schedule`                                                                  | Sweeper and preview poller (first-party)                |
+| api       | `sharp`                                                                             | Image thumbnails, normalization of all previews to WebP |
+| api (dev) | `aws-sdk-client-mock`                                                               | Unit tests                                              |
+| system    | `ffmpeg`, `poppler-utils` (`pdftoppm`)                                              | Video posters, PDF first page                           |
+| web       | `react-aria-components` (HeroUI v3 does not export `DropZone`/`FileTrigger`)        | Drag-and-drop and the file picker (Phase 4)             |
 
 Documentation to update as the phases land: root `CLAUDE.md` (the Garage service, `db:up`/`storage:setup`, S3 env vars, system tools), `apps/api/CLAUDE.md` (the `storage/` and `meeting-files/` modules, error codes, the job design, test requirements), `apps/web/CLAUDE.md` (the meeting route, the file route handlers, the "no direct browser → api" rule extended with "browser → storage only through presigned URLs"), `.env.example`, `README.md` (commands table).
 

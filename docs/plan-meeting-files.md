@@ -62,11 +62,11 @@ Decisions this plan relies on:
 
 **Tasks:**
 
-- [ ] Check type and size on the client before uploading, and show the api's rejection codes as translated (`en`/`ru`) error messages.
-- [ ] Add a delete button with confirmation, shown only to the uploader and the meeting owner. Handle the 403/404 responses from the api.
-- [ ] Add a drag-and-drop area next to the file picker.
-- [ ] Make it keyboard-only and accessible: upload, open, download and delete are reachable by Tab and work with Enter/Space; every control has an accessible name; progress and errors are announced (`aria-live`).
-- [ ] Check it with the `ui-ux-pro-max` skill and Playwright: over-limit and spoofed files, deleting as uploader, owner and another participant, a keyboard-only pass.
+- [x] Check type and size on the client before uploading, and show the api's rejection codes as translated (`en`/`ru`) error messages.
+- [x] Add a delete button with confirmation, shown only to the uploader and the meeting owner. Handle the 403/404 responses from the api.
+- [x] Add a drag-and-drop area next to the file picker.
+- [x] Make it keyboard-only and accessible: upload, open, download and delete are reachable by Tab and work with Enter/Space; every control has an accessible name; progress and errors are announced (`aria-live`).
+- [x] Check it with the `ui-ux-pro-max` skill and Playwright: over-limit and spoofed files, deleting as uploader, owner and another participant, a keyboard-only pass.
 
 **When ready:** In the browser, a 101 MB PDF, an over-limit recording and a renamed `.exe` each show a translated error and nothing appears in the list. Delete works for the uploader and the owner and is not offered to other participants. Drag-and-drop uploads work. The whole panel can be used with the keyboard alone.
 
