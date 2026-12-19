@@ -77,7 +77,9 @@ model MeetingFile {
   mimeType          String          @map("mime_type")
   /// BigInt: recordings up to 2 GB do not fit in int4.
   size              BigInt
-  /// Final object key (`meetings/{meetingId}/files/{id}`). Uploads land in `…/uploads/{id}` first.
+  /// Final object key of the checked copy (`meetings/{meetingId}/files/{id}/{checkId}`; files
+  /// completed before per-attempt keys have `meetings/{meetingId}/files/{id}`). Uploads land in
+  /// `…/uploads/{id}` first.
   storageKey        String          @unique @map("storage_key")
   kind              MeetingFileKind
   uploadStatus      UploadStatus    @default(pending) @map("upload_status")

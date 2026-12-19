@@ -1,6 +1,7 @@
 import { Module, StandardSchemaValidationPipe } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_PIPE } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
@@ -18,6 +19,8 @@ import { PrismaModule } from './prisma/prisma.module.js';
       envFilePath: ['.env', '../../.env'],
       validate: validateEnv,
     }),
+    // Runs @Interval jobs, e.g. the abandoned-upload sweeper.
+    ScheduleModule.forRoot(),
     PrismaModule,
     AuthModule,
     MeetingsModule,

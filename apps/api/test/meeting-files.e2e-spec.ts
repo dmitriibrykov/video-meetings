@@ -5,7 +5,13 @@ import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { FILE_TYPES } from '../src/meeting-files/file-kinds.js';
+import {
+  ABANDONED_AFTER_MS,
+  MeetingFilesService,
+} from '../src/meeting-files/meeting-files.service.js';
 import { StorageService } from '../src/storage/storage.service.js';
+import { pdf, SAMPLES } from './file-samples.js';
 
 interface FileBody {
   id: string;
@@ -25,7 +31,7 @@ interface StartedUpload {
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
-/** A 5 MB "PDF": real header, random body. Phase 1 does not check the content. */
+/** A "PDF" of any size: a real header (all type detection reads) and a random body. */
 function makePdf(size: number): Buffer {
   const bytes = randomBytes(size);
   bytes.write('%PDF-1.7\n', 0, 'latin1');
@@ -49,11 +55,13 @@ describe('Meeting files (e2e)', () => {
   const runId = randomUUID();
   const ownerEmail = `e2e-files-owner-${runId}@example.com`;
   const participantEmail = `e2e-files-participant-${runId}@example.com`;
+  const otherParticipantEmail = `e2e-files-other-${runId}@example.com`;
   const outsiderEmail = `e2e-files-outsider-${runId}@example.com`;
-  const emails = [ownerEmail, participantEmail, outsiderEmail];
+  const emails = [ownerEmail, participantEmail, otherParticipantEmail, outsiderEmail];
   const password = 'password123';
   let ownerToken: string;
   let participantToken: string;
+  let otherParticipantToken: string;
   let outsiderToken: string;
   let meetingId: string;
 
@@ -96,6 +104,29 @@ describe('Meeting files (e2e)', () => {
     return { file: completed.body as FileBody, upload: started.upload };
   }
 
+  /** Uploads bytes under a name and returns the response of `complete`, whatever it is. */
+  async function uploadAndComplete(token: string, name: string, bytes: Buffer, mimeType: string) {
+    const started = (await startUpload(token, { name, size: bytes.length, mimeType }).expect(201))
+      .body as StartedUpload;
+    const stored = await uploadToStorage(
+      started.upload,
+      bytes,
+      started.upload.fields['Content-Type'] ?? mimeType,
+    );
+    expect(stored.status).toBe(204);
+    const completed = await request(app.getHttpServer())
+      .post(`/meetings/${meetingId}/files/${started.file.id}/complete`)
+      .set(auth(token));
+    return { fileId: started.file.id, completed };
+  }
+
+  /** Asserts that a file left nothing behind: no row and no object under its keys. */
+  async function expectNothingLeft(fileId: string) {
+    await expect(prisma.meetingFile.count({ where: { id: fileId } })).resolves.toBe(0);
+    await expect(storage.listKeys(`meetings/${meetingId}/files/${fileId}/`)).resolves.toEqual([]);
+    await expect(storage.head(`meetings/${meetingId}/uploads/${fileId}`)).resolves.toBeNull();
+  }
+
   async function downloadBytes(token: string, fileId: string): Promise<Uint8Array> {
     const download = await request(app.getHttpServer())
       .get(`/meetings/${meetingId}/files/${fileId}/download`)
@@ -115,6 +146,7 @@ describe('Meeting files (e2e)', () => {
 
     ownerToken = await register(ownerEmail);
     participantToken = await register(participantEmail);
+    otherParticipantToken = await register(otherParticipantEmail);
     outsiderToken = await register(outsiderEmail);
 
     const meeting = await request(app.getHttpServer())
@@ -123,7 +155,7 @@ describe('Meeting files (e2e)', () => {
       .send({
         title: 'Files e2e',
         date: '2027-01-15T10:00:00.000Z',
-        participants: [participantEmail],
+        participants: [participantEmail, otherParticipantEmail],
       })
       .expect(201);
     meetingId = (meeting.body as { id: string }).id;
@@ -301,6 +333,264 @@ describe('Meeting files (e2e)', () => {
       .expect(404);
   });
 
+  describe('content checks on completion', () => {
+    const allowed = Object.entries(SAMPLES).filter(([ext]) => ext !== 'exe');
+
+    it.each(allowed)('accepts a real .%s file', async (ext, bytes) => {
+      const type = FILE_TYPES[ext]!;
+      const { completed } = await uploadAndComplete(
+        ownerToken,
+        `sample.${ext}`,
+        bytes,
+        type.mimeType,
+      );
+
+      expect(completed.status).toBe(200);
+      expect(completed.body).toMatchObject({ kind: type.kind, mimeType: type.mimeType });
+    });
+
+    it('serves the checked copy, not the upload key', async () => {
+      const bytes = pdf(2048);
+      const { fileId, completed } = await uploadAndComplete(
+        ownerToken,
+        'served.pdf',
+        bytes,
+        'application/pdf',
+      );
+      expect(completed.status).toBe(200);
+
+      const row = await prisma.meetingFile.findUniqueOrThrow({ where: { id: fileId } });
+      expect(row.storageKey).toMatch(new RegExp(`^meetings/${meetingId}/files/${fileId}/`));
+      await expect(storage.listKeys(`meetings/${meetingId}/files/${fileId}/`)).resolves.toEqual([
+        row.storageKey,
+      ]);
+      await expect(storage.head(`meetings/${meetingId}/uploads/${fileId}`)).resolves.toBeNull();
+      expect(sha256(await downloadBytes(ownerToken, fileId))).toBe(sha256(bytes));
+    });
+
+    it.each([
+      [
+        'an .exe renamed to .pdf',
+        'setup.pdf',
+        SAMPLES.exe,
+        'application/pdf',
+        415,
+        'unsupportedType',
+      ],
+      ['a PNG renamed to .pdf', 'image.pdf', SAMPLES.png, 'application/pdf', 422, 'typeMismatch'],
+      [
+        'binary bytes named .txt',
+        'notes.txt',
+        randomBytes(512),
+        'text/plain',
+        415,
+        'unsupportedType',
+      ],
+    ])(
+      'rejects %s and leaves nothing behind',
+      async (_case, name, bytes, mimeType, status, code) => {
+        const { fileId, completed } = await uploadAndComplete(
+          participantToken,
+          name,
+          bytes,
+          mimeType,
+        );
+
+        expect(completed.status).toBe(status);
+        expect(completed.body).toMatchObject({ code });
+        await expectNothingLeft(fileId);
+      },
+    );
+  });
+
+  describe('size limits', () => {
+    const MB = 1024 ** 2;
+
+    /** Rows and objects of the meeting, to show that a rejection added neither. */
+    async function snapshot() {
+      return {
+        rows: await prisma.meetingFile.count({ where: { meetingId } }),
+        keys: (await storage.listKeys(`meetings/${meetingId}/`)).sort(),
+      };
+    }
+
+    it.each([
+      ['a 101 MB PDF', 'big.pdf', 101 * MB, 'application/pdf'],
+      ['a recording over 2 GB', 'long.mp4', 2 * 1024 * MB + 1, 'video/mp4'],
+      ['a recording of 5 GB', 'huge.webm', 5 * 1024 * MB, 'video/webm'],
+    ])('rejects %s with 413 fileTooLarge and creates nothing', async (_c, name, size, mimeType) => {
+      const before = await snapshot();
+
+      const res = await startUpload(participantToken, { name, size, mimeType }).expect(413);
+
+      expect(res.body).toMatchObject({ code: 'fileTooLarge' });
+      await expect(snapshot()).resolves.toEqual(before);
+    });
+
+    it('rejects an .exe at request time with 415 unsupportedType', async () => {
+      const before = await snapshot();
+
+      const res = await startUpload(participantToken, {
+        name: 'setup.exe',
+        size: 1024,
+        mimeType: 'application/x-msdownload',
+      }).expect(415);
+
+      expect(res.body).toMatchObject({ code: 'unsupportedType' });
+      await expect(snapshot()).resolves.toEqual(before);
+    });
+
+    it('stores nothing when 101 MB are sent under a small declared size', async () => {
+      const started = (
+        await startUpload(participantToken, {
+          name: 'small.pdf',
+          size: 1024,
+          mimeType: 'application/pdf',
+        }).expect(201)
+      ).body as StartedUpload;
+
+      // Storage stops reading once the body passes the policy's size: an error status, or the
+      // connection is reset before the client finishes sending.
+      const stored = await uploadToStorage(started.upload, makePdf(101 * MB), 'application/pdf')
+        .then((res) => res.ok)
+        .catch(() => false);
+
+      expect(stored).toBe(false);
+      await expect(
+        storage.head(`meetings/${meetingId}/uploads/${started.file.id}`),
+      ).resolves.toBeNull();
+      const completed = await request(app.getHttpServer())
+        .post(`/meetings/${meetingId}/files/${started.file.id}/complete`)
+        .set(auth(participantToken))
+        .expect(409);
+      expect(completed.body).toMatchObject({ code: 'uploadIncomplete' });
+      // The pending row is left for the abandoned-upload sweeper (see below).
+    }, 60_000);
+  });
+
+  describe('abandoned uploads', () => {
+    /** Starts an upload and sends the bytes, but never completes it. */
+    async function abandon(name: string) {
+      const bytes = pdf(256);
+      const started = (
+        await startUpload(ownerToken, { name, size: bytes.length, mimeType: 'application/pdf' })
+      ).body as StartedUpload;
+      expect((await uploadToStorage(started.upload, bytes, 'application/pdf')).status).toBe(204);
+      return started.file.id;
+    }
+
+    // Runs the real sweep, which also removes stale pending rows of other runs in the shared dev
+    // database; hence `toBeGreaterThanOrEqual(1)` below.
+    it('removes old pending uploads with their objects and keeps everything else', async () => {
+      const old = await abandon('old.pdf');
+      const fresh = await abandon('fresh.pdf');
+      const { file: completed } = await uploadFile(ownerToken, 'kept.pdf', pdf(256));
+      const longAgo = new Date(Date.now() - ABANDONED_AFTER_MS - 60_000);
+      await prisma.meetingFile.updateMany({
+        where: { id: { in: [old, completed.id] } },
+        data: { createdAt: longAgo },
+      });
+
+      const removed = await app.get(MeetingFilesService).removeAbandonedUploads();
+
+      expect(removed).toBeGreaterThanOrEqual(1);
+      await expectNothingLeft(old);
+      await expect(prisma.meetingFile.count({ where: { id: fresh } })).resolves.toBe(1);
+      await expect(storage.head(`meetings/${meetingId}/uploads/${fresh}`)).resolves.not.toBeNull();
+      expect(sha256(await downloadBytes(ownerToken, completed.id))).toHaveLength(64);
+    });
+  });
+
+  describe('deleting a file', () => {
+    const remove = (token: string, fileId: string) =>
+      request(app.getHttpServer())
+        .delete(`/meetings/${meetingId}/files/${fileId}`)
+        .set(auth(token));
+
+    async function listed(token: string, fileId: string) {
+      const res = await request(app.getHttpServer())
+        .get(`/meetings/${meetingId}/files`)
+        .set(auth(token))
+        .expect(200);
+      return (res.body as (FileBody & { canDelete: boolean })[]).find((f) => f.id === fileId);
+    }
+
+    it('tells each user whether they may delete a file', async () => {
+      const { file } = await uploadFile(participantToken, 'mine.pdf', pdf(256));
+
+      await expect(listed(participantToken, file.id)).resolves.toMatchObject({ canDelete: true });
+      await expect(listed(ownerToken, file.id)).resolves.toMatchObject({ canDelete: true });
+      await expect(listed(otherParticipantToken, file.id)).resolves.toMatchObject({
+        canDelete: false,
+      });
+    });
+
+    it.each([
+      ['uploader', () => participantToken],
+      ['meeting owner', () => ownerToken],
+    ])('the %s deletes it: gone from the list, links 404, objects removed', async (_r, token) => {
+      const { file } = await uploadFile(participantToken, 'to-delete.pdf', pdf(512));
+      const row = await prisma.meetingFile.findUniqueOrThrow({ where: { id: file.id } });
+      const earlier = (
+        await request(app.getHttpServer())
+          .get(`/meetings/${meetingId}/files/${file.id}/download`)
+          .set(auth(ownerToken))
+          .expect(200)
+      ).body as { url: string };
+
+      await remove(token(), file.id).expect(204);
+
+      await expect(listed(ownerToken, file.id)).resolves.toBeUndefined();
+      await request(app.getHttpServer())
+        .get(`/meetings/${meetingId}/files/${file.id}/download`)
+        .set(auth(ownerToken))
+        .expect(404);
+      // A URL signed before the deletion stops working too: the object is gone.
+      expect((await fetch(earlier.url)).status).toBe(404);
+      await expect(storage.head(row.storageKey)).resolves.toBeNull();
+      await expectNothingLeft(file.id);
+      await remove(token(), file.id).expect(404);
+    });
+
+    it('refuses another participant with 403 forbidden and keeps the file', async () => {
+      const { file } = await uploadFile(participantToken, 'keep.pdf', pdf(256));
+
+      const res = await remove(otherParticipantToken, file.id).expect(403);
+
+      expect(res.body).toMatchObject({ code: 'forbidden' });
+      await expect(listed(ownerToken, file.id)).resolves.toBeDefined();
+      expect(sha256(await downloadBytes(ownerToken, file.id))).toHaveLength(64);
+    });
+  });
+
+  describe('deleteAllForMeeting', () => {
+    it('removes every object of the meeting', async () => {
+      const other = await request(app.getHttpServer())
+        .post('/meetings')
+        .set(auth(ownerToken))
+        .send({ title: 'To be deleted', date: '2027-03-01T10:00:00.000Z', participants: [] })
+        .expect(201);
+      const otherId = (other.body as { id: string }).id;
+      const started = (
+        await request(app.getHttpServer())
+          .post(`/meetings/${otherId}/files`)
+          .set(auth(ownerToken))
+          .send({ name: 'a.pdf', size: 256, mimeType: 'application/pdf' })
+          .expect(201)
+      ).body as StartedUpload;
+      expect((await uploadToStorage(started.upload, pdf(256), 'application/pdf')).status).toBe(204);
+      await request(app.getHttpServer())
+        .post(`/meetings/${otherId}/files/${started.file.id}/complete`)
+        .set(auth(ownerToken))
+        .expect(200);
+      expect(await storage.listKeys(`meetings/${otherId}/`)).toHaveLength(1);
+
+      await app.get(MeetingFilesService).deleteAllForMeeting(otherId);
+
+      await expect(storage.listKeys(`meetings/${otherId}/`)).resolves.toEqual([]);
+    });
+  });
+
   it('returns 400 for invalid upload input', async () => {
     await startUpload(ownerToken, { name: '', size: 0, mimeType: 'pdf' }).expect(400);
   });
@@ -318,12 +608,15 @@ describe('Meeting files (e2e)', () => {
       ['POST', () => `/meetings/${meetingId}/files/${fileId}/complete`],
       ['GET', () => `/meetings/${meetingId}/files`],
       ['GET', () => `/meetings/${meetingId}/files/${fileId}/download`],
+      ['DELETE', () => `/meetings/${meetingId}/files/${fileId}`],
     ])('gets 404 for %s %s', async (method, path) => {
       const server = request(app.getHttpServer());
       const req =
         method === 'POST'
           ? server.post(path()).send({ name: 'x.pdf', size: 10, mimeType: 'application/pdf' })
-          : server.get(path());
+          : method === 'DELETE'
+            ? server.delete(path())
+            : server.get(path());
       await req.set(auth(outsiderToken)).expect(404);
     });
 
@@ -339,10 +632,17 @@ describe('Meeting files (e2e)', () => {
     ['POST', '/files'],
     ['GET', '/files'],
     ['GET', `/files/${randomUUID()}/download`],
+    ['DELETE', `/files/${randomUUID()}`],
   ])('returns 401 without a token for %s %s', async (method, suffix) => {
     const path = `/meetings/${randomUUID()}${suffix}`;
     const server = request(app.getHttpServer());
-    await (method === 'POST' ? server.post(path).send({}) : server.get(path)).expect(401);
+    const req =
+      method === 'POST'
+        ? server.post(path).send({})
+        : method === 'DELETE'
+          ? server.delete(path)
+          : server.get(path);
+    await req.expect(401);
   });
 
   it('returns 404 for a malformed meeting or file id', async () => {

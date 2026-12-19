@@ -153,7 +153,7 @@ After the checksum change, still verify the result: a presigned URL must not con
 | `delete(keys[])`                                                           | `DeleteObjects` (batches of 1000; ignores missing keys)            |
 | `deletePrefix(prefix)`                                                     | `ListObjectsV2` + `DeleteObjects` (meeting deletion)               |
 
-**Key layout:** `meetings/{meetingId}/uploads/{fileId}` (where the browser uploads), `meetings/{meetingId}/files/{fileId}` (the final copy) and `meetings/{meetingId}/previews/{fileId}.webp`. A presigned POST can be reused until it expires, so `complete` copies the upload to the final key (`CopyObject`) and deletes the upload object: re-posting afterwards only touches the upload key, never a file that was already checked and served. Decided in the Phase 1 review. Never put the user's file name in a key, which avoids path tricks and encoding problems. The meeting prefix lets the future meeting deletion remove everything with `deletePrefix('meetings/{id}/')`.
+**Key layout:** `meetings/{meetingId}/uploads/{fileId}` (where the browser uploads), `meetings/{meetingId}/files/{fileId}/{checkId}` (the final copy; one key per `complete` attempt since Phase 3, so a concurrent `complete` cannot overwrite a checked copy, and the row's `storageKey` names the winner) and `meetings/{meetingId}/previews/{fileId}.webp`. A presigned POST can be reused until it expires, so `complete` copies the upload to the final key (`CopyObject`) and deletes the upload object: re-posting afterwards only touches the upload key, never a file that was already checked and served. Decided in the Phase 1 review. Never put the user's file name in a key, which avoids path tricks and encoding problems. The meeting prefix lets the future meeting deletion remove everything with `deletePrefix('meetings/{id}/')`.
 
 **Environment variables** (Zod schema in `src/config/env.ts` and `.env.example`):
 
@@ -428,7 +428,9 @@ Notes:
 const stale = await prisma.meetingFile.findMany({
   where: {
     uploadStatus: 'pending',
-    createdAt: { lt: new Date(Date.now() - (presignTtlMax + 15 * 60) * 1000) },
+    // 24 h, not presignTtlMax + 15 min: the policy expiry is checked when the POST arrives, so a
+    // slow 2 GB upload can stream for hours after it (changed in the Phase 3 review).
+    createdAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
   },
   select: { id: true, storageKey: true },
   take: 500,

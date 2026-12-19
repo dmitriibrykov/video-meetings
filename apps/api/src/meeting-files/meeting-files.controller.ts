@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { CurrentUser, type AuthUser } from '../auth/auth-user.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import { createFileSchema, type CreateFileDto } from './meeting-files.schemas.js';
@@ -47,5 +57,15 @@ export class MeetingFilesController {
     @Param('fileId') fileId: string,
   ): Promise<{ url: string }> {
     return this.files.downloadUrl(user, meetingId, fileId);
+  }
+
+  @Delete(':fileId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  remove(
+    @CurrentUser() user: AuthUser,
+    @Param('meetingId') meetingId: string,
+    @Param('fileId') fileId: string,
+  ): Promise<void> {
+    return this.files.remove(user, meetingId, fileId);
   }
 }

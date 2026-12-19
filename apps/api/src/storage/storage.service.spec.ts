@@ -8,9 +8,11 @@ import {
   S3Client,
   type GetObjectCommandOutput,
 } from '@aws-sdk/client-s3';
+import { Readable } from 'node:stream';
 import { mockClient } from 'aws-sdk-client-mock';
 import type { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.js';
+import { SAMPLES } from '../../test/file-samples.js';
 import { StorageService } from './storage.service.js';
 
 const env: Partial<Env> = {
@@ -153,6 +155,44 @@ describe('StorageService', () => {
     });
   });
 
+  describe('detectMimeType', () => {
+    /** Answers ranged GETs from an in-memory object, like S3 does. */
+    function serve(object: Buffer) {
+      s3.on(GetObjectCommand).callsFake((input: { Range?: string }) => {
+        const [, from, to] = /bytes=(\d+)-(\d*)/.exec(input.Range ?? '') ?? [];
+        const start = Number(from ?? 0);
+        const end = Math.min(to ? Number(to) : object.length - 1, object.length - 1);
+        const body = object.subarray(start, end + 1);
+        return {
+          Body: Readable.from([body]),
+          ContentLength: body.length,
+          ContentRange: `bytes ${start}-${end}/${object.length}`,
+          AcceptRanges: 'bytes',
+        };
+      });
+    }
+
+    it('detects the type with ranged reads of the object', async () => {
+      serve(SAMPLES.docx);
+
+      await expect(storage.detectMimeType('k')).resolves.toBe(
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      );
+      const calls = s3.commandCalls(GetObjectCommand);
+      expect(calls.length).toBeGreaterThan(0);
+      for (const call of calls) {
+        expect(call.args[0].input).toMatchObject({ Bucket: 'meeting-files', Key: 'k' });
+        expect(call.args[0].input.Range).toMatch(/^bytes=\d+-\d+$/);
+      }
+    });
+
+    it('returns undefined for content without magic bytes', async () => {
+      serve(SAMPLES.txt);
+
+      await expect(storage.detectMimeType('k')).resolves.toBeUndefined();
+    });
+  });
+
   describe('delete', () => {
     it('deletes in batches of 1000 keys', async () => {
       s3.on(DeleteObjectsCommand).resolves({});
@@ -175,6 +215,12 @@ describe('StorageService', () => {
 
       await expect(storage.delete(['k'])).rejects.toThrow(/AccessDenied/);
     });
+
+    it('treats a missing key as deleted (Garage reports NoSuchKey)', async () => {
+      s3.on(DeleteObjectsCommand).resolves({ Errors: [{ Key: 'k', Code: 'NoSuchKey' }] });
+
+      await expect(storage.delete(['k'])).resolves.toBeUndefined();
+    });
   });
 
   describe('deletePrefix', () => {
@@ -195,6 +241,14 @@ describe('StorageService', () => {
         .commandCalls(DeleteObjectsCommand)
         .flatMap((call) => call.args[0].input.Delete?.Objects?.map((o) => o.Key));
       expect(deleted).toEqual(['p/a', 'p/b']);
+    });
+
+    it('sends no delete when nothing is under the prefix', async () => {
+      s3.on(ListObjectsV2Command).resolves({ IsTruncated: false });
+
+      await storage.deletePrefix('p/');
+
+      expect(s3.commandCalls(DeleteObjectsCommand)).toHaveLength(0);
     });
   });
 });

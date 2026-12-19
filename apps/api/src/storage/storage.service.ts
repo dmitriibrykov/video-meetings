@@ -12,6 +12,8 @@ import {
 } from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { makeChunkedTokenizerFromS3 } from '@tokenizer/s3';
+import { fileTypeFromTokenizer } from 'file-type';
 import type { Env } from '../config/env.js';
 import { contentDisposition } from './content-disposition.js';
 
@@ -26,6 +28,11 @@ export interface ObjectMetadata {
   size: number;
   contentType: string | undefined;
 }
+
+/** Type detection gives up after this long; a slow storage must not hold a request forever. */
+const DETECT_TIMEOUT_MS = 15_000;
+/** A corrupt or malicious file may announce a huge token; never allocate more for one. */
+const DETECT_MAX_BUFFER = 16 * 1024 ** 2;
 
 /** S3 DeleteObjects accepts at most 1000 keys per request. */
 const DELETE_BATCH = 1000;
@@ -152,6 +159,24 @@ export class StorageService implements OnModuleDestroy {
     return res.Body.transformToByteArray();
   }
 
+  /**
+   * The MIME type detected from the object's content (magic bytes), or undefined when the
+   * content has no known signature (plain text, for one). Reads only the ranges the detector
+   * needs, so a 2 GB recording is never downloaded; Office formats need a few reads inside the ZIP.
+   */
+  async detectMimeType(key: string): Promise<string | undefined> {
+    const tokenizer = await makeChunkedTokenizerFromS3(
+      this.client,
+      { Bucket: this.bucket, Key: key },
+      { abortSignal: AbortSignal.timeout(DETECT_TIMEOUT_MS), maxBufferSize: DETECT_MAX_BUFFER },
+    );
+    try {
+      return (await fileTypeFromTokenizer(tokenizer))?.mime;
+    } finally {
+      await tokenizer.close();
+    }
+  }
+
   /** Deletes the objects; missing keys are not an error. */
   async delete(keys: readonly string[]): Promise<void> {
     for (let i = 0; i < keys.length; i += DELETE_BATCH) {
@@ -162,17 +187,20 @@ export class StorageService implements OnModuleDestroy {
           Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
         }),
       );
-      if (res.Errors?.length) {
-        const first = res.Errors[0];
+      // AWS reports a missing key as deleted; Garage reports it as NoSuchKey. Both mean "gone".
+      const errors = (res.Errors ?? []).filter((error) => error.Code !== 'NoSuchKey');
+      if (errors.length) {
+        const first = errors[0];
         throw new Error(
-          `Failed to delete ${res.Errors.length} object(s), e.g. ${first?.Key}: ${first?.Code}`,
+          `Failed to delete ${errors.length} object(s), e.g. ${first?.Key}: ${first?.Code}`,
         );
       }
     }
   }
 
-  /** Deletes every object whose key starts with `prefix`. */
-  async deletePrefix(prefix: string): Promise<void> {
+  /** Keys of every object whose key starts with `prefix`. */
+  async listKeys(prefix: string): Promise<string[]> {
+    const keys: string[] = [];
     let token: string | undefined;
     do {
       const page = await this.client.send(
@@ -182,10 +210,15 @@ export class StorageService implements OnModuleDestroy {
           ContinuationToken: token,
         }),
       );
-      const keys = (page.Contents ?? []).flatMap((object) => (object.Key ? [object.Key] : []));
-      if (keys.length > 0) await this.delete(keys);
+      for (const object of page.Contents ?? []) if (object.Key) keys.push(object.Key);
       token = page.IsTruncated ? page.NextContinuationToken : undefined;
     } while (token);
+    return keys;
+  }
+
+  /** Deletes every object whose key starts with `prefix`. */
+  async deletePrefix(prefix: string): Promise<void> {
+    await this.delete(await this.listKeys(prefix));
   }
 }
 

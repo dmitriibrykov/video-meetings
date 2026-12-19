@@ -1,4 +1,4 @@
-import { createFileSchema, MAX_FILE_SIZE } from './meeting-files.schemas.js';
+import { createFileSchema } from './meeting-files.schemas.js';
 
 describe('createFileSchema', () => {
   const valid = { name: ' Отчёт.pdf ', size: 5_000_000, mimeType: 'Application/PDF' };
@@ -16,12 +16,16 @@ describe('createFileSchema', () => {
     expect(createFileSchema.safeParse({ ...valid, mimeType }).success).toBe(true);
   });
 
+  it('leaves the size limit to the service', () => {
+    expect(createFileSchema.safeParse({ ...valid, size: 3 * 1024 ** 3 }).success).toBe(true);
+  });
+
   it.each([
     { name: '' },
     { name: 'a'.repeat(256) },
     { size: 0 },
     { size: 1.5 },
-    { size: MAX_FILE_SIZE + 1 },
+    { size: Number.MAX_SAFE_INTEGER + 1 },
     { mimeType: '' },
     { mimeType: 'pdf' },
     { mimeType: 'text/plain; charset=utf-8' },

@@ -47,11 +47,11 @@ Decisions this plan relies on:
 
 **Tasks:**
 
-- [ ] Define the two kinds, with allowed MIME types and limits: documents (PDF, PNG, JPEG, WebP, TXT, MD, DOCX, PPTX, XLSX) up to 100 MB, recordings (MP4, WebM, MP3, M4A, WAV) up to 2 GB. Reject an unsupported type or size when the upload is requested. The presigned POST already enforces the exact declared size (`content-length-range`) since Phase 1.
-- [ ] When an upload completes, read the final copy's real size and first bytes (never the reusable upload key), and detect the type from the content (magic bytes). On a mismatch or limit breach, delete the object and the record and return an error code the web can translate.
-- [ ] Clean up abandoned uploads: records that never complete are removed together with their objects after a timeout.
-- [ ] Add `DELETE /meetings/:id/files/:fileId`: allowed for the uploader or the meeting owner (403 for other participants, 404 for outsiders). It removes the record and the object, and the download URLs for that file return 404 afterwards. Add a service method that removes all of a meeting's objects, to be used by a future meeting deletion together with the DB cascade.
-- [ ] Add unit tests for type detection, limits, cleanup and delete permissions, and e2e tests for a 101 MB PDF, an over-limit recording and an `.exe` renamed to `.pdf`: none of them leaves a record or an object.
+- [x] Define the two kinds, with allowed MIME types and limits: documents (PDF, PNG, JPEG, WebP, TXT, MD, DOCX, PPTX, XLSX) up to 100 MB, recordings (MP4, WebM, MP3, M4A, WAV) up to 2 GB. Reject an unsupported type or size when the upload is requested. The presigned POST already enforces the exact declared size (`content-length-range`) since Phase 1.
+- [x] When an upload completes, read the final copy's real size and first bytes (never the reusable upload key), and detect the type from the content (magic bytes). On a mismatch or limit breach, delete the object and the record and return an error code the web can translate.
+- [x] Clean up abandoned uploads: records that never complete are removed together with their objects after a timeout.
+- [x] Add `DELETE /meetings/:id/files/:fileId`: allowed for the uploader or the meeting owner (403 for other participants, 404 for outsiders). It removes the record and the object, and the download URLs for that file return 404 afterwards. Add a service method that removes all of a meeting's objects, to be used by a future meeting deletion together with the DB cascade.
+- [x] Add unit tests for type detection, limits, cleanup and delete permissions, and e2e tests for a 101 MB PDF, an over-limit recording and an `.exe` renamed to `.pdf`: none of them leaves a record or an object.
 
 **When ready:** The API tests show that over-limit and spoofed files are rejected with stable error codes and leave nothing in Postgres or the S3 storage. The uploader and the owner can delete, another participant gets 403 and an outsider gets 404. A deleted file's object is gone.
 
