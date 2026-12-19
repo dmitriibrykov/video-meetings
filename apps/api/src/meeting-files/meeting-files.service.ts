@@ -20,6 +20,8 @@ import {
   TEXT_SAMPLE_BYTES,
 } from './file-kinds.js';
 import type { CreateFileDto } from './meeting-files.schemas.js';
+import { previewKeyFor } from './previews/preview-key.js';
+import { PreviewWorker } from './previews/preview-worker.js';
 
 /** A file as the api returns it. `size` is a number: JSON cannot carry a BigInt. */
 export interface MeetingFileDto {
@@ -30,6 +32,11 @@ export interface MeetingFileDto {
   size: number;
   kind: MeetingFileKind;
   previewState: PreviewState;
+  /**
+   * A presigned URL of the WebP preview when `previewState` is `ready` (in the list only, valid for
+   * an hour), otherwise null.
+   */
+  previewUrl: string | null;
   uploader: { id: string; email: string };
   uploadedAt: Date | null;
   createdAt: Date;
@@ -57,6 +64,8 @@ const SWEEP_BATCH = 500;
 
 /** Seconds a download URL is valid; every download asks for a fresh one. */
 const DOWNLOAD_TTL = 5 * 60;
+/** Seconds a preview URL is valid: the meeting page is rendered fresh, so an hour is plenty. */
+const PREVIEW_TTL = 60 * 60;
 
 const uuid = z.uuid();
 
@@ -88,7 +97,11 @@ export function uploadKeyFor(meetingId: string, fileId: string): string {
   return `meetings/${meetingId}/uploads/${fileId}`;
 }
 
-export function toFileDto(file: FileWithUploader, canDelete: boolean): MeetingFileDto {
+export function toFileDto(
+  file: FileWithUploader,
+  canDelete: boolean,
+  previewUrl: string | null = null,
+): MeetingFileDto {
   return {
     id: file.id,
     meetingId: file.meetingId,
@@ -97,6 +110,7 @@ export function toFileDto(file: FileWithUploader, canDelete: boolean): MeetingFi
     size: Number(file.size),
     kind: file.kind,
     previewState: file.previewState,
+    previewUrl,
     uploader: file.uploader,
     uploadedAt: file.uploadedAt,
     createdAt: file.createdAt,
@@ -119,6 +133,7 @@ export class MeetingFilesService {
     private readonly prisma: PrismaService,
     private readonly meetings: MeetingsService,
     private readonly storage: StorageService,
+    private readonly previews: PreviewWorker,
   ) {}
 
   /**
@@ -220,6 +235,8 @@ export class MeetingFilesService {
       data: { uploadStatus: 'uploaded', uploadedAt: new Date(), storageKey },
     });
     if (count === 0) await this.deleteObjects([storageKey]);
+    // The preview is rendered in the background; the response does not wait for it.
+    else this.previews.kick();
 
     // Best effort: a leftover upload object is never served, and the abandoned-upload sweeper or
     // meeting deletion removes it.
@@ -239,7 +256,27 @@ export class MeetingFilesService {
       include: withUploader,
       orderBy: { uploadedAt: 'desc' },
     });
-    return files.map((file) => toFileDto(file, canDeleteFile(user, file, meeting)));
+    return Promise.all(
+      files.map(async (file) =>
+        toFileDto(file, canDeleteFile(user, file, meeting), await this.presignPreview(file)),
+      ),
+    );
+  }
+
+  /**
+   * A short-lived URL of the file's preview image. 404 when the file has no preview (yet, or
+   * never: `pending`, `unsupported`, `failed`), and for a file or meeting the user cannot see.
+   */
+  async previewUrl(user: AuthUser, meetingId: string, fileId: string): Promise<{ url: string }> {
+    await this.meetings.findOneForUser(user, meetingId);
+    if (!uuid.safeParse(fileId).success) throw fileNotFound();
+
+    const file = await this.prisma.meetingFile.findFirst({
+      where: { id: fileId, meetingId, uploadStatus: 'uploaded' },
+    });
+    const url = file ? await this.presignPreview(file) : null;
+    if (!url) throw new NotFoundException('Preview not found');
+    return { url };
   }
 
   /** A short-lived URL that downloads the file under its original name. */
@@ -280,6 +317,8 @@ export class MeetingFilesService {
     if (count === 0) throw fileNotFound(); // deleted concurrently
 
     const keys = new Set([file.storageKey, uploadKeyFor(meetingId, file.id)]);
+    // The fixed key too: a preview job may have stored it after the row was read.
+    keys.add(previewKeyFor(meetingId, file.id));
     if (file.previewKey) keys.add(file.previewKey);
     try {
       for (const key of await this.storage.listKeys(fileKeyPrefix(meetingId, file.id))) {
@@ -341,6 +380,18 @@ export class MeetingFilesService {
       );
     }
     return removed.length;
+  }
+
+  /** Signing needs no request to storage, so a URL per listed file is cheap. */
+  private async presignPreview(file: MeetingFile): Promise<string | null> {
+    if (file.previewState !== 'ready' || !file.previewKey) return null;
+    return this.storage.presignDownload(file.previewKey, {
+      fileName: `${file.originalName}.webp`,
+      contentType: 'image/webp',
+      // Shown in <img>; WebP is an image type, never rendered as a document.
+      inline: true,
+      expiresIn: PREVIEW_TTL,
+    });
   }
 
   private findFile(id: string): Promise<FileWithUploader | null> {

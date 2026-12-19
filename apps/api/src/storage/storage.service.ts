@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -7,6 +8,7 @@ import {
   HeadObjectCommand,
   ListObjectsV2Command,
   NotFound,
+  PutObjectCommand,
   S3Client,
   type S3ClientConfig,
 } from '@aws-sdk/client-s3';
@@ -150,6 +152,25 @@ export class StorageService implements OnModuleDestroy {
     );
   }
 
+  /** The whole object as a Node stream. `signal` aborts the download. */
+  async getStream(key: string, signal?: AbortSignal): Promise<Readable> {
+    const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
+      abortSignal: signal,
+    });
+    if (!(res.Body instanceof Readable)) throw new Error(`Object ${key} has no readable body`);
+    return res.Body;
+  }
+
+  /**
+   * A presigned GET for the api's own processes (ffmpeg), signed for the internal endpoint. Tools
+   * that read it seek with Range requests, so they fetch only the bytes they need.
+   */
+  presignInternalGet(key: string, expiresIn: number): Promise<string> {
+    return getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
+      expiresIn,
+    });
+  }
+
   /** Reads up to `length` bytes from the start of the object (a ranged GET). */
   async readFirstBytes(key: string, length: number): Promise<Uint8Array> {
     const res = await this.client.send(
@@ -175,6 +196,13 @@ export class StorageService implements OnModuleDestroy {
     } finally {
       await tokenizer.close();
     }
+  }
+
+  /** Stores a small object the api produced itself (e.g. a preview image). */
+  async put(key: string, body: Uint8Array, contentType: string): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType }),
+    );
   }
 
   /** Deletes the objects; missing keys are not an error. */

@@ -200,7 +200,8 @@ describe('Meeting files (e2e)', () => {
         .set(auth(token()))
         .expect(200);
       const listed = (list.body as FileBody[]).find((f) => f.id === file.id);
-      expect(listed).toEqual(file);
+      // The preview job runs in the background and may already have moved previewState on.
+      expect({ ...listed, previewState: undefined }).toEqual({ ...file, previewState: undefined });
       expect(listed?.uploader.email).toBe(file.uploader.email);
 
       const download = await request(app.getHttpServer())

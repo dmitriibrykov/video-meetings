@@ -3,6 +3,8 @@ import { Test } from '@nestjs/testing';
 import { MeetingsService } from '../meetings/meetings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
+import { previewKeyFor } from './previews/preview-key.js';
+import { PreviewWorker } from './previews/preview-worker.js';
 import {
   ABANDONED_AFTER_MS,
   canDeleteFile,
@@ -58,6 +60,14 @@ const uploadedFile = {
   uploadedAt: new Date('2026-12-16T10:01:00.000Z'),
 };
 
+const previewKey = `meetings/${meetingId}/previews/${fileId}.webp`;
+
+const readyFile = {
+  ...uploadedFile,
+  previewState: 'ready' as const,
+  previewKey: previewKey as string | null,
+};
+
 describe('MeetingFilesService', () => {
   let service: MeetingFilesService;
 
@@ -73,6 +83,7 @@ describe('MeetingFilesService', () => {
     },
   };
   const meetings = { findOneForUser: vi.fn() };
+  const previews = { kick: vi.fn() };
   const storage = {
     presignUpload: vi.fn(),
     presignDownload: vi.fn(),
@@ -104,6 +115,7 @@ describe('MeetingFilesService', () => {
         { provide: PrismaService, useValue: prisma },
         { provide: MeetingsService, useValue: meetings },
         { provide: StorageService, useValue: storage },
+        { provide: PreviewWorker, useValue: previews },
       ],
     }).compile();
 
@@ -127,6 +139,7 @@ describe('MeetingFilesService', () => {
         size: 5_000_000,
         kind: 'document',
         previewState: 'pending',
+        previewUrl: null,
         uploader: { id: bob.id, email: bob.email },
         uploadedAt: uploadedFile.uploadedAt,
         createdAt: uploadedFile.createdAt,
@@ -324,6 +337,8 @@ describe('MeetingFilesService', () => {
         prisma.meetingFile.updateMany.mock.invocationCallOrder[0] ?? 0,
       );
       expect(result).toEqual(toFileDto(uploadedFile, true));
+      // The preview job starts in the background, without delaying the response.
+      expect(previews.kick).toHaveBeenCalledTimes(1);
     });
 
     it('accepts UTF-8 text without magic bytes for a .md file', async () => {
@@ -414,6 +429,8 @@ describe('MeetingFilesService', () => {
         toFileDto(uploadedFile, true),
       );
       expect(storage.delete).toHaveBeenCalledWith([copiedKey()]);
+      // The winning complete already started the preview.
+      expect(previews.kick).not.toHaveBeenCalled();
     });
 
     it('still succeeds when the upload object cannot be removed', async () => {
@@ -571,6 +588,80 @@ describe('MeetingFilesService', () => {
       await expect(service.list(carol, meetingId)).rejects.toBeInstanceOf(NotFoundException);
       expect(prisma.meetingFile.findMany).not.toHaveBeenCalled();
     });
+
+    it('signs a preview URL for files whose preview is ready, and only for them', async () => {
+      const ready = { ...readyFile, id: 'ready' };
+      prisma.meetingFile.findMany.mockResolvedValue([
+        ready,
+        { ...uploadedFile, id: 'unsupported', previewState: 'unsupported' as const },
+        { ...uploadedFile, id: 'failed', previewState: 'failed' as const },
+        uploadedFile,
+      ]);
+      storage.presignDownload.mockResolvedValue('http://s3/preview?sig');
+
+      const result = await service.list(bob, meetingId);
+
+      expect(result.map((f) => [f.previewState, f.previewUrl])).toEqual([
+        ['ready', 'http://s3/preview?sig'],
+        ['unsupported', null],
+        ['failed', null],
+        ['pending', null],
+      ]);
+      expect(storage.presignDownload).toHaveBeenCalledTimes(1);
+      expect(storage.presignDownload).toHaveBeenCalledWith(previewKey, {
+        fileName: 'Отчёт.pdf.webp',
+        contentType: 'image/webp',
+        inline: true,
+        expiresIn: 3600,
+      });
+    });
+  });
+
+  describe('previewUrl', () => {
+    it.each([
+      ['owner', alice],
+      ['participant', dave],
+    ])('returns a presigned URL of a ready preview to the %s', async (_role, user) => {
+      prisma.meetingFile.findFirst.mockResolvedValue(readyFile);
+      storage.presignDownload.mockResolvedValue('http://s3/preview?sig');
+
+      await expect(service.previewUrl(user, meetingId, fileId)).resolves.toEqual({
+        url: 'http://s3/preview?sig',
+      });
+      expect(prisma.meetingFile.findFirst).toHaveBeenCalledWith({
+        where: { id: fileId, meetingId, uploadStatus: 'uploaded' },
+      });
+    });
+
+    it.each(['pending', 'unsupported', 'failed'] as const)(
+      'returns 404 when the preview is %s',
+      async (previewState) => {
+        prisma.meetingFile.findFirst.mockResolvedValue({ ...uploadedFile, previewState });
+
+        await expect(service.previewUrl(bob, meetingId, fileId)).rejects.toBeInstanceOf(
+          NotFoundException,
+        );
+        expect(storage.presignDownload).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['a deleted or missing file', fileId],
+      ['a malformed id', 'nope'],
+    ])('returns 404 for %s', async (_case, id) => {
+      prisma.meetingFile.findFirst.mockResolvedValue(null);
+
+      await expect(service.previewUrl(bob, meetingId, id)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('returns 404 to an outsider without looking for the file', async () => {
+      await expect(service.previewUrl(carol, meetingId, fileId)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prisma.meetingFile.findFirst).not.toHaveBeenCalled();
+    });
   });
 
   describe('remove', () => {
@@ -654,7 +745,19 @@ describe('MeetingFilesService', () => {
       expect(storage.delete).toHaveBeenCalledWith([
         uploadedFile.storageKey,
         uploadKeyFor(meetingId, fileId),
+        previewKeyFor(meetingId, fileId),
       ]);
+    });
+
+    it('removes the preview key even when the row has not recorded it yet', async () => {
+      // A preview job may store the image after the row was read for deletion.
+      fileExists({ ...uploadedFile, previewKey: null });
+
+      await service.remove(bob, meetingId, fileId);
+
+      expect(storage.delete).toHaveBeenCalledWith(
+        expect.arrayContaining([previewKeyFor(meetingId, fileId)]),
+      );
     });
   });
 

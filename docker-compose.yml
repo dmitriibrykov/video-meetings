@@ -30,11 +30,15 @@ services:
       # Defaults are the local-only values from .env.example, so an older .env keeps working.
       GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:-36f5e9b62feb0091e8ab35a93902389e247490a689d0978d840dd5e4be808dbb}
       GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:-29b7e36a976cf0080fc8aa6948442d1a1dcc35670784402f}
+      # Read by the server and by `/garage status` in the healthcheck.
+      GARAGE_CONFIG_FILE: /etc/garage/garage.toml
     ports:
       - '${S3_PORT:-3900}:3900' # S3 API
       - '${GARAGE_ADMIN_PORT:-3903}:3903' # admin API (setup script only)
     volumes:
-      - ./docker/garage/garage.toml:/etc/garage.toml:ro
+      # The folder, not the file: a single-file bind mount pins the file's inode, so once git or an
+      # editor replaces garage.toml the container sees no config and the healthcheck fails.
+      - ./docker/garage:/etc/garage:ro
       - garage-meta:/var/lib/garage/meta
       - garage-data:/var/lib/garage/data
     healthcheck:

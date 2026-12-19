@@ -38,6 +38,7 @@ describe('MeetingFilesController', () => {
     completeUpload: vi.fn(),
     list: vi.fn(),
     downloadUrl: vi.fn(),
+    previewUrl: vi.fn(),
     remove: vi.fn(),
   };
 
@@ -114,6 +115,25 @@ describe('MeetingFilesController', () => {
         url: 'http://s3/signed',
       });
       expect(files.downloadUrl).toHaveBeenCalledWith(alice, meetingId, fileId);
+    });
+  });
+
+  describe('preview', () => {
+    it('returns the presigned preview URL', async () => {
+      files.previewUrl.mockResolvedValue({ url: 'http://s3/preview' });
+
+      await expect(controller.preview(alice, meetingId, fileId)).resolves.toEqual({
+        url: 'http://s3/preview',
+      });
+      expect(files.previewUrl).toHaveBeenCalledWith(alice, meetingId, fileId);
+    });
+
+    it('passes 404 through when there is no preview', async () => {
+      files.previewUrl.mockRejectedValue(new NotFoundException());
+
+      await expect(controller.preview(alice, meetingId, fileId)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
     });
   });
 

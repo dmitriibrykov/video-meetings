@@ -18,6 +18,10 @@ const envSchema = z.object({
   S3_BUCKET: z.string().min(1),
   S3_ACCESS_KEY_ID: z.string().min(1),
   S3_SECRET_ACCESS_KEY: z.string().min(1),
+  /** ffmpeg binary for video poster frames (a name on PATH or an absolute path). */
+  FFMPEG_PATH: z.string().min(1).default('ffmpeg'),
+  /** pdftoppm binary (poppler-utils) for the first page of PDFs. */
+  PDFTOPPM_PATH: z.string().min(1).default('pdftoppm'),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -7,7 +7,7 @@ Monorepo on npm workspaces.
 | `apps/web` | Next.js 16 | 3000 |
 | `apps/api` | NestJS 12  | 4000 |
 
-Requirements: Node >= 22.18 (runs the storage setup script's TypeScript directly), npm >= 11 (npm 10 fails to install NestJS 12 deps), Docker with Compose v2 (for the database and file storage).
+Requirements: Node >= 22.18 (runs the storage setup script's TypeScript directly), npm >= 11 (npm 10 fails to install NestJS 12 deps), Docker with Compose v2 (for the database and file storage), and `ffmpeg` + poppler's `pdftoppm` for file previews (`brew install ffmpeg poppler`, or `apt-get install ffmpeg poppler-utils`; without them the api runs, but video and PDF previews fail).
 
 ## Database and file storage
 
