@@ -23,11 +23,20 @@ export interface PreviewJob {
   attempts: number;
 }
 
-/** What rendering a preview gave: a WebP image, or nothing because the type has no preview. */
-export type PreviewResult = { state: 'ready'; body: Uint8Array } | { state: 'unsupported' };
+/**
+ * What rendering a preview gave: a WebP image and its small square thumbnail, or nothing because
+ * the type has no preview.
+ */
+export type PreviewResult =
+  { state: 'ready'; body: Uint8Array; thumbnail: Uint8Array } | { state: 'unsupported' };
 
 /** Longest side of a preview, in pixels: enough for the viewer, small enough for the list. */
 export const PREVIEW_MAX_SIDE = 960;
+/**
+ * Side of the square thumbnail the files list shows (56 CSS px), with room for 2x-3x screens. The
+ * list would otherwise load a 960 px preview per row.
+ */
+export const THUMBNAIL_SIDE = 160;
 /** Larger images are refused instead of decoded: stops decompression bombs. */
 const MAX_INPUT_PIXELS = 50_000_000;
 /** A PNG frame from ffmpeg or pdftoppm is never this big at PREVIEW_MAX_SIDE. */
@@ -108,7 +117,12 @@ export class PreviewGenerator implements OnApplicationBootstrap {
     const render = this.renderers[job.mimeType];
     if (!render) return { state: 'unsupported' };
     const body = await render(job, signal);
-    return body ? { state: 'ready', body } : { state: 'unsupported' };
+    if (!body) return { state: 'unsupported' };
+    // A PDF page is cropped from the top, where its title is; its middle is often blank.
+    const thumbnail = await rendering(signal, 'thumbnail', () =>
+      toThumbnail(body, job.mimeType === 'application/pdf' ? 'top' : 'centre'),
+    );
+    return { state: 'ready', body, thumbnail };
   }
 
   async checkTools(): Promise<void> {
@@ -280,6 +294,14 @@ function toWebp(image: Sharp): Sharp {
     .rotate()
     .resize(PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE, { fit: 'inside', withoutEnlargement: true })
     .webp({ quality: 80 });
+}
+
+/** The square thumbnail, cropped from the (already small, already oriented) preview. */
+function toThumbnail(preview: Uint8Array, position: 'top' | 'centre'): Promise<Buffer> {
+  return sharp(preview)
+    .resize(THUMBNAIL_SIDE, THUMBNAIL_SIDE, { fit: 'cover', position })
+    .webp({ quality: 75 })
+    .toBuffer();
 }
 
 /** Converts a PNG frame from ffmpeg or pdftoppm. */

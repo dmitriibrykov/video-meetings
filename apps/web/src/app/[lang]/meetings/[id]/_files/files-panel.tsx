@@ -4,9 +4,12 @@ import { Download, FolderOpen } from 'lucide-react';
 import { getFormatter, getLocale, getTranslations } from 'next-intl/server';
 import { getMeetingFiles, type MeetingFile } from '@/lib/meeting-files';
 import { DeleteFileButton } from './delete-file-button';
-import { FileIcon } from './file-icon';
+import { FileThumbnail } from './file-thumbnail';
+import { FileViewer } from './file-viewer';
 import { FileUpload } from './file-upload';
 import { FilesAnnouncerProvider } from './files-announcer';
+import { PendingPreviewsRefresh } from './pending-previews-refresh';
+import { canOpen } from './preview-kinds';
 
 const HEADING_ID = 'meeting-files-title';
 
@@ -67,57 +70,80 @@ async function FileList({ files }: { files: MeetingFile[] }) {
   }
 
   return (
-    <ul aria-label={t('listLabel')} className="flex flex-col divide-y divide-border">
-      {files.map((file) => (
-        <li key={file.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-soft-foreground">
-            <FileIcon className="size-5" mimeType={file.mimeType} />
-          </div>
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            {/* Wrapped, not truncated: a tooltip would hide the full name from keyboard users. */}
-            <p className="font-medium [overflow-wrap:anywhere]">{file.name}</p>
-            {/* Size and date on one line, the uploader on the next; below `md` the date gets its
+    <>
+      <PendingPreviewsRefresh
+        pendingIds={files
+          .filter((file) => file.previewState === 'pending')
+          .map((file) => file.id)
+          .sort()
+          .join(',')}
+      />
+      <ul aria-label={t('listLabel')} className="flex flex-col divide-y divide-border">
+        {files.map((file) => (
+          <li key={file.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
+            {canOpen(file) ? (
+              <FileViewer
+                downloadHref={downloadHref(locale, file)}
+                file={file}
+                thumbnail={<FileThumbnail interactive file={file} />}
+              />
+            ) : (
+              <FileThumbnail file={file} />
+            )}
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              {/* Wrapped, not truncated: a tooltip would hide the full name from keyboard users. */}
+              <p className="font-medium [overflow-wrap:anywhere]">{file.name}</p>
+              {file.previewState === 'pending' ? (
+                <p className="text-sm text-muted">{t('preview.pending')}</p>
+              ) : null}
+              {/* Size and date on one line, the uploader on the next; below `md` the date gets its
                 own line too, since it does not fit next to the size and the dot would dangle. */}
-            <p className="flex items-center gap-x-2 text-sm text-muted max-md:flex-col max-md:items-start">
-              <span className="tabular-nums">{formatSize(file.size, format.number)}</span>
-              <span aria-hidden className="max-md:hidden">
-                ·
-              </span>
-              <time dateTime={file.uploadedAt ?? file.createdAt}>
-                {format.dateTime(new Date(file.uploadedAt ?? file.createdAt), {
-                  dateStyle: 'medium',
-                  timeStyle: 'short',
-                })}
-              </time>
-            </p>
-            <p className="text-sm text-muted [overflow-wrap:anywhere]">{file.uploader.email}</p>
-          </div>
-          {/* Stacked below `md`, so the name and email keep room to wrap at word boundaries. */}
-          <div className="flex shrink-0 gap-2 max-md:flex-col">
-            {/* A plain link: the Route Handler redirects to a fresh presigned URL on each click. No
+              <p className="flex items-center gap-x-2 text-sm text-muted max-md:flex-col max-md:items-start">
+                <span className="tabular-nums">{formatSize(file.size, format.number)}</span>
+                <span aria-hidden className="max-md:hidden">
+                  ·
+                </span>
+                <time dateTime={file.uploadedAt ?? file.createdAt}>
+                  {format.dateTime(new Date(file.uploadedAt ?? file.createdAt), {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  })}
+                </time>
+              </p>
+              <p className="text-sm text-muted [overflow-wrap:anywhere]">{file.uploader.email}</p>
+            </div>
+            {/* Stacked below `md`, so the name and email keep room to wrap at word boundaries. */}
+            <div className="flex shrink-0 gap-2 max-md:flex-col">
+              {/* A plain link: the Route Handler redirects to a fresh presigned URL on each click. No
                 `download` attribute: storage sends `Content-Disposition: attachment` anyway, and
                 with it a 404 or the sign-in redirect would be saved as a file. */}
-            <a
-              aria-label={t('download', { name: file.name })}
-              // 44px below `md` (touch target size), like the other controls of the panel.
-              className={buttonVariants({
-                variant: 'tertiary',
-                isIconOnly: true,
-                className: 'shrink-0 max-md:size-11',
-              })}
-              href={`/${locale}/meetings/${file.meetingId}/files/${file.id}/download`}
-              title={t('download', { name: file.name })}
-            >
-              <Download aria-hidden className="size-4" />
-            </a>
-            {file.canDelete ? (
-              <DeleteFileButton fileId={file.id} meetingId={file.meetingId} name={file.name} />
-            ) : null}
-          </div>
-        </li>
-      ))}
-    </ul>
+              <a
+                aria-label={t('download', { name: file.name })}
+                // 44px below `md` (touch target size), like the other controls of the panel.
+                className={buttonVariants({
+                  variant: 'tertiary',
+                  isIconOnly: true,
+                  className: 'shrink-0 max-md:size-11',
+                })}
+                href={downloadHref(locale, file)}
+                title={t('download', { name: file.name })}
+              >
+                <Download aria-hidden className="size-4" />
+              </a>
+              {file.canDelete ? (
+                <DeleteFileButton fileId={file.id} meetingId={file.meetingId} name={file.name} />
+              ) : null}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
   );
+}
+
+/** The redirecting download Route Handler: every request gets a fresh presigned URL. */
+function downloadHref(locale: string, file: Pick<MeetingFile, 'id' | 'meetingId'>): string {
+  return `/${locale}/meetings/${file.meetingId}/files/${file.id}/download`;
 }
 
 const UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte'] as const;

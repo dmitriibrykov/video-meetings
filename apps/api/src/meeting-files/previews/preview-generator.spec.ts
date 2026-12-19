@@ -6,6 +6,7 @@ import type { StorageService } from '../../storage/storage.service.js';
 import {
   PREVIEW_MAX_SIDE,
   PreviewGenerator,
+  THUMBNAIL_SIDE,
   UnrenderableFileError,
   type PreviewJob,
 } from './preview-generator.js';
@@ -64,7 +65,10 @@ describe('PreviewGenerator', () => {
 
       expect(storage.getStream).toHaveBeenCalledWith(job(mimeType).storageKey, expect.anything());
       expect(result.state).toBe('ready');
-      if (result.state === 'ready') await expectWebp(result.body, PREVIEW_MAX_SIDE, 480);
+      if (result.state !== 'ready') return;
+      await expectWebp(result.body, PREVIEW_MAX_SIDE, 480);
+      // The list's thumbnail: a square crop, not the whole 960 px preview.
+      await expectWebp(result.thumbnail, THUMBNAIL_SIDE, THUMBNAIL_SIDE);
     },
   );
 
@@ -126,6 +130,35 @@ describe('PreviewGenerator', () => {
     expect(args.at(-1)).toMatch(/preview-.+[/\\]input$/);
     if (result.state !== 'ready') throw new Error('expected a preview');
     await expectWebp(result.body, 679, PREVIEW_MAX_SIDE);
+    await expectWebp(result.thumbnail, THUMBNAIL_SIDE, THUMBNAIL_SIDE);
+  });
+
+  it('crops the thumbnail of a PDF page from the top, where its title is', async () => {
+    storage.getStream.mockResolvedValue(Readable.from([Buffer.from('%PDF-1.7\n')]));
+    // A white page with a black band across its top 200 px.
+    const page = await sharp({
+      create: { width: 960, height: 1358, channels: 3, background: '#ffffff' },
+    })
+      .composite([
+        {
+          input: { create: { width: 960, height: 200, channels: 3, background: '#000000' } },
+          top: 0,
+          left: 0,
+        },
+      ])
+      .png()
+      .toBuffer();
+    runToolMock.mockResolvedValue(page);
+
+    const result = await generator.generate(job('application/pdf'), signal());
+
+    if (result.state !== 'ready') throw new Error('expected a preview');
+    const { data } = await sharp(result.thumbnail)
+      .extract({ left: 80, top: 2, width: 1, height: 1 })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    // A centred crop would start below the band and show white here.
+    expect(data[0]).toBeLessThan(64);
   });
 
   it('reports a PDF that pdftoppm rejects as unrenderable', async () => {

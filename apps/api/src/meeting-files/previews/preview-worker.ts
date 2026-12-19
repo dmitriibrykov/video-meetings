@@ -8,7 +8,7 @@ import { Interval } from '@nestjs/schedule';
 import type { PreviewState } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { StorageService } from '../../storage/storage.service.js';
-import { previewKeyFor } from './preview-key.js';
+import { previewKeyFor, thumbnailKeyFor } from './preview-key.js';
 import { PreviewGenerator, UnrenderableFileError, type PreviewJob } from './preview-generator.js';
 
 /** Jobs one process runs at once; rendering PDFs and video frames is CPU-heavy. */
@@ -195,11 +195,15 @@ export class PreviewWorker implements OnApplicationBootstrap, OnModuleDestroy {
         await this.finish(job, 'unsupported');
         return;
       }
-      const key = previewKeyFor(job.meetingId, job.id);
-      await this.storage.put(key, result.body, PREVIEW_MIME_TYPE);
-      if (!(await this.finish(job, 'ready', key))) {
+      const keys = {
+        preview: previewKeyFor(job.meetingId, job.id),
+        thumbnail: thumbnailKeyFor(job.meetingId, job.id),
+      };
+      await this.storage.put(keys.preview, result.body, PREVIEW_MIME_TYPE);
+      await this.storage.put(keys.thumbnail, result.thumbnail, PREVIEW_MIME_TYPE);
+      if (!(await this.finish(job, 'ready', keys))) {
         // The file was deleted meanwhile; its row is gone, so is the reason to keep the preview.
-        await this.storage.delete([key]);
+        await this.storage.delete([keys.preview, keys.thumbnail]);
       }
     } catch (error) {
       // Shutting down: the row is handed back and the job runs again after the restart.
@@ -245,11 +249,16 @@ export class PreviewWorker implements OnApplicationBootstrap, OnModuleDestroy {
   private async finish(
     job: PreviewJob,
     state: PreviewState,
-    previewKey?: string,
+    keys?: { preview: string; thumbnail: string },
   ): Promise<boolean> {
     const { count } = await this.prisma.meetingFile.updateMany({
       where: { id: job.id, previewState: 'pending' },
-      data: { previewState: state, previewKey: previewKey ?? null, previewLeaseUntil: null },
+      data: {
+        previewState: state,
+        previewKey: keys?.preview ?? null,
+        previewThumbnailKey: keys?.thumbnail ?? null,
+        previewLeaseUntil: null,
+      },
     });
     return count > 0;
   }

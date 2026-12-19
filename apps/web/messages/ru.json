@@ -195,6 +195,26 @@
         "errorTitle": "Не удалось удалить файл",
         "done": "{name} удалён",
         "alreadyDeleted": "{name} уже был удалён"
+      },
+      "preview": {
+        "pending": "Готовим превью…",
+        "open": "Просмотреть {name}",
+        "close": "Закрыть",
+        "download": "Скачать",
+        "firstPage": "Первая страница",
+        "imageAlt": "Превью {name}",
+        "pageAlt": "Первая страница {name}",
+        "pendingDescription": "Превью готовится и скоро появится здесь.",
+        "unavailableTitle": "Превью недоступно",
+        "unavailableDescription": "Этот файл не удалось показать. Его по-прежнему можно скачать.",
+        "play": "Воспроизвести {name}",
+        "readyAnnouncement": "Превью готово."
+      },
+      "player": {
+        "label": "Запись {name}",
+        "loading": "Загружаем запись",
+        "errorTitle": "Не удалось воспроизвести запись",
+        "playbackFailed": "Браузер не смог воспроизвести этот файл. Скачайте его и откройте в медиаплеере."
       }
     }
   }

@@ -5,3 +5,8 @@
 export function previewKeyFor(meetingId: string, fileId: string): string {
   return `meetings/${meetingId}/previews/${fileId}.webp`;
 }
+
+/** Where the small square crop of a file's preview, for the files list, is stored. Fixed too. */
+export function thumbnailKeyFor(meetingId: string, fileId: string): string {
+  return `meetings/${meetingId}/previews/${fileId}-thumb.webp`;
+}

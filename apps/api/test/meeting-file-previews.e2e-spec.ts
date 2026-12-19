@@ -77,6 +77,7 @@ interface FileBody {
   id: string;
   previewState: string;
   previewUrl: string | null;
+  thumbnailUrl: string | null;
 }
 
 interface StartedUpload {
@@ -233,6 +234,26 @@ describe.skipIf(missing.length > 0)('Meeting file previews (e2e)', () => {
       const image = await sharp(Buffer.from(await res.arrayBuffer())).metadata();
       expect(image.format).toBe('webp');
       expect(Math.max(image.width, image.height)).toBeLessThanOrEqual(960);
+      // Browsers may cache it: a preview never changes.
+      expect(res.headers.get('cache-control')).toBe('private, max-age=3600, immutable');
+
+      // The list's thumbnail: a small square WebP of its own.
+      expect(row.previewThumbnailKey).toBe(`meetings/${meetingId}/previews/${fileId}-thumb.webp`);
+      const file = await listed(fileId);
+      expect(file?.thumbnailUrl).toEqual(expect.stringContaining(row.previewThumbnailKey!));
+      const thumb = await fetch(file!.thumbnailUrl!);
+      expect(thumb.status).toBe(200);
+      const thumbImage = await sharp(Buffer.from(await thumb.arrayBuffer())).metadata();
+      expect(thumbImage).toMatchObject({ format: 'webp', width: 160, height: 160 });
+
+      // Signed for a fixed window, so a second list in the same window has the same URLs and the
+      // browser cache can serve them. A window boundary between the two calls is not a failure.
+      const again = await listed(fileId);
+      const window = (u: string) => new URL(u).searchParams.get('X-Amz-Date');
+      if (window(again!.previewUrl!) === window(file!.previewUrl!)) {
+        expect(again?.previewUrl).toBe(file?.previewUrl);
+        expect(again?.thumbnailUrl).toBe(file?.thumbnailUrl);
+      }
 
       readyFiles.set(_type, fileId);
     },
@@ -256,7 +277,7 @@ describe.skipIf(missing.length > 0)('Meeting file previews (e2e)', () => {
     const fileId = await upload(name, makeBytes(), mimeType);
 
     await expect(finalPreviewState(fileId)).resolves.toBe('unsupported');
-    expect((await listed(fileId))?.previewUrl).toBeNull();
+    expect(await listed(fileId)).toMatchObject({ previewUrl: null, thumbnailUrl: null });
     await getPreview(fileId).expect(404);
   });
 
@@ -314,7 +335,9 @@ describe.skipIf(missing.length > 0)('Meeting file previews (e2e)', () => {
     const fileId = readyFiles.get('PDF');
     expect(fileId).toBeDefined();
     const key = `meetings/${meetingId}/previews/${fileId}.webp`;
+    const thumbnailKey = `meetings/${meetingId}/previews/${fileId}-thumb.webp`;
     await expect(storage.head(key)).resolves.not.toBeNull();
+    await expect(storage.head(thumbnailKey)).resolves.not.toBeNull();
 
     await request(app.getHttpServer())
       .delete(`/meetings/${meetingId}/files/${fileId}`)
@@ -323,5 +346,6 @@ describe.skipIf(missing.length > 0)('Meeting file previews (e2e)', () => {
 
     await getPreview(fileId!).expect(404);
     await expect(storage.head(key)).resolves.toBeNull();
+    await expect(storage.head(thumbnailKey)).resolves.toBeNull();
   });
 });

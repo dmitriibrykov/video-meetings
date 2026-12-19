@@ -107,10 +107,21 @@ export class StorageService implements OnModuleDestroy {
    * A presigned GET whose response carries the original file name and MIME type.
    * `inline` lets the browser render the response: only use it for allowlisted, safe types
    * (never text/html or image/svg+xml), since `contentType` is sent back as given.
+   * `signingDate` (default: now) is when the URL starts to be valid, and it is part of the URL:
+   * signing the same object with the same date gives the same URL, so a browser cache can reuse
+   * the response. `cacheControl` asks storage to send that `Cache-Control` header (full responses
+   * only on Garage, like the other overrides).
    */
   presignDownload(
     key: string,
-    params: { fileName: string; contentType: string; inline?: boolean; expiresIn: number },
+    params: {
+      fileName: string;
+      contentType: string;
+      inline?: boolean;
+      expiresIn: number;
+      signingDate?: Date;
+      cacheControl?: string;
+    },
   ): Promise<string> {
     return getSignedUrl(
       this.signer,
@@ -122,8 +133,9 @@ export class StorageService implements OnModuleDestroy {
           params.inline ? 'inline' : 'attachment',
         ),
         ResponseContentType: params.contentType,
+        ResponseCacheControl: params.cacheControl,
       }),
-      { expiresIn: params.expiresIn },
+      { expiresIn: params.expiresIn, signingDate: params.signingDate },
     );
   }
 

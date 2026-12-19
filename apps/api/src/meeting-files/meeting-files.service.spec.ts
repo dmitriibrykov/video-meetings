@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing';
 import { MeetingsService } from '../meetings/meetings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
-import { previewKeyFor } from './previews/preview-key.js';
+import { previewKeyFor, thumbnailKeyFor } from './previews/preview-key.js';
 import { PreviewWorker } from './previews/preview-worker.js';
 import {
   ABANDONED_AFTER_MS,
@@ -47,6 +47,7 @@ const pendingFile = {
   uploadedAt: null,
   previewState: 'pending' as const,
   previewKey: null,
+  previewThumbnailKey: null,
   previewAttempts: 0,
   previewLeaseUntil: null,
   createdAt: new Date('2026-12-16T10:00:00.000Z'),
@@ -61,11 +62,13 @@ const uploadedFile = {
 };
 
 const previewKey = `meetings/${meetingId}/previews/${fileId}.webp`;
+const thumbnailKey = `meetings/${meetingId}/previews/${fileId}-thumb.webp`;
 
 const readyFile = {
   ...uploadedFile,
   previewState: 'ready' as const,
   previewKey: previewKey as string | null,
+  previewThumbnailKey: thumbnailKey as string | null,
 };
 
 describe('MeetingFilesService', () => {
@@ -140,6 +143,7 @@ describe('MeetingFilesService', () => {
         kind: 'document',
         previewState: 'pending',
         previewUrl: null,
+        thumbnailUrl: null,
         uploader: { id: bob.id, email: bob.email },
         uploadedAt: uploadedFile.uploadedAt,
         createdAt: uploadedFile.createdAt,
@@ -589,7 +593,7 @@ describe('MeetingFilesService', () => {
       expect(prisma.meetingFile.findMany).not.toHaveBeenCalled();
     });
 
-    it('signs a preview URL for files whose preview is ready, and only for them', async () => {
+    it('signs preview and thumbnail URLs for files whose preview is ready, and only for them', async () => {
       const ready = { ...readyFile, id: 'ready' };
       prisma.meetingFile.findMany.mockResolvedValue([
         ready,
@@ -597,23 +601,75 @@ describe('MeetingFilesService', () => {
         { ...uploadedFile, id: 'failed', previewState: 'failed' as const },
         uploadedFile,
       ]);
-      storage.presignDownload.mockResolvedValue('http://s3/preview?sig');
+      storage.presignDownload.mockImplementation((key: string) =>
+        Promise.resolve(`http://s3/${key}?sig`),
+      );
 
       const result = await service.list(bob, meetingId);
 
-      expect(result.map((f) => [f.previewState, f.previewUrl])).toEqual([
-        ['ready', 'http://s3/preview?sig'],
-        ['unsupported', null],
-        ['failed', null],
-        ['pending', null],
+      expect(result.map((f) => [f.previewState, f.previewUrl, f.thumbnailUrl])).toEqual([
+        ['ready', `http://s3/${previewKey}?sig`, `http://s3/${thumbnailKey}?sig`],
+        ['unsupported', null, null],
+        ['failed', null, null],
+        ['pending', null, null],
       ]);
-      expect(storage.presignDownload).toHaveBeenCalledTimes(1);
-      expect(storage.presignDownload).toHaveBeenCalledWith(previewKey, {
-        fileName: 'Отчёт.pdf.webp',
+      expect(storage.presignDownload).toHaveBeenCalledTimes(2);
+      const signed = {
         contentType: 'image/webp',
         inline: true,
         expiresIn: 3600,
+        signingDate: expect.any(Date) as Date,
+        cacheControl: 'private, max-age=3600, immutable',
+      };
+      expect(storage.presignDownload).toHaveBeenCalledWith(previewKey, {
+        ...signed,
+        fileName: 'Отчёт.pdf.webp',
       });
+      expect(storage.presignDownload).toHaveBeenCalledWith(thumbnailKey, {
+        ...signed,
+        fileName: 'Отчёт.pdf-thumbnail.webp',
+      });
+    });
+
+    it('uses the preview as the thumbnail of a preview made before thumbnails existed', async () => {
+      prisma.meetingFile.findMany.mockResolvedValue([{ ...readyFile, previewThumbnailKey: null }]);
+      storage.presignDownload.mockResolvedValue('http://s3/preview?sig');
+
+      const [file] = await service.list(bob, meetingId);
+
+      expect(file).toMatchObject({
+        previewUrl: 'http://s3/preview?sig',
+        thumbnailUrl: 'http://s3/preview?sig',
+      });
+      expect(storage.presignDownload).toHaveBeenCalledTimes(1);
+    });
+
+    it('signs with the start of a 15-minute window, so URLs stay the same within it', async () => {
+      vi.useFakeTimers();
+      try {
+        prisma.meetingFile.findMany.mockResolvedValue([readyFile]);
+        storage.presignDownload.mockResolvedValue('http://s3/preview?sig');
+        const signingDates = async () => {
+          storage.presignDownload.mockClear();
+          await service.list(bob, meetingId);
+          return (storage.presignDownload.mock.calls as [string, { signingDate: Date }][]).map(
+            ([, params]) => params.signingDate.toISOString(),
+          );
+        };
+
+        vi.setSystemTime(new Date('2026-12-19T10:16:05.000Z'));
+        const first = await signingDates();
+        vi.setSystemTime(new Date('2026-12-19T10:29:59.000Z'));
+        const sameWindow = await signingDates();
+        vi.setSystemTime(new Date('2026-12-19T10:30:00.000Z'));
+        const nextWindow = await signingDates();
+
+        expect(first).toEqual(['2026-12-19T10:15:00.000Z', '2026-12-19T10:15:00.000Z']);
+        expect(sameWindow).toEqual(first);
+        expect(nextWindow).toEqual(['2026-12-19T10:30:00.000Z', '2026-12-19T10:30:00.000Z']);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
@@ -666,7 +722,10 @@ describe('MeetingFilesService', () => {
 
   describe('remove', () => {
     function fileExists(
-      file: Omit<typeof uploadedFile, 'previewKey'> & { previewKey: string | null } = uploadedFile,
+      file: Omit<typeof uploadedFile, 'previewKey' | 'previewThumbnailKey'> & {
+        previewKey: string | null;
+        previewThumbnailKey: string | null;
+      } = uploadedFile,
     ) {
       prisma.meetingFile.findFirst.mockResolvedValue(file);
       prisma.meetingFile.deleteMany.mockResolvedValue({ count: 1 });
@@ -678,7 +737,7 @@ describe('MeetingFilesService', () => {
       ['uploader', bob],
       ['meeting owner', alice],
     ])('lets the %s delete: the row first, then the objects', async (_role, user) => {
-      fileExists({ ...uploadedFile, previewKey: `meetings/${meetingId}/previews/${fileId}.webp` });
+      fileExists({ ...uploadedFile, previewKey, previewThumbnailKey: thumbnailKey });
 
       await expect(service.remove(user, meetingId, fileId)).resolves.toBeUndefined();
 
@@ -690,7 +749,8 @@ describe('MeetingFilesService', () => {
       expect(storage.delete).toHaveBeenCalledWith([
         uploadedFile.storageKey,
         uploadKeyFor(meetingId, fileId),
-        `meetings/${meetingId}/previews/${fileId}.webp`,
+        previewKey,
+        thumbnailKey,
       ]);
       expect(prisma.meetingFile.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
         storage.delete.mock.invocationCallOrder[0] ?? 0,
@@ -746,17 +806,21 @@ describe('MeetingFilesService', () => {
         uploadedFile.storageKey,
         uploadKeyFor(meetingId, fileId),
         previewKeyFor(meetingId, fileId),
+        thumbnailKeyFor(meetingId, fileId),
       ]);
     });
 
-    it('removes the preview key even when the row has not recorded it yet', async () => {
-      // A preview job may store the image after the row was read for deletion.
-      fileExists({ ...uploadedFile, previewKey: null });
+    it('removes the preview keys even when the row has not recorded them yet', async () => {
+      // A preview job may store the images after the row was read for deletion.
+      fileExists({ ...uploadedFile, previewKey: null, previewThumbnailKey: null });
 
       await service.remove(bob, meetingId, fileId);
 
       expect(storage.delete).toHaveBeenCalledWith(
-        expect.arrayContaining([previewKeyFor(meetingId, fileId)]),
+        expect.arrayContaining([
+          previewKeyFor(meetingId, fileId),
+          thumbnailKeyFor(meetingId, fileId),
+        ]),
       );
     });
   });
@@ -809,6 +873,59 @@ describe('MeetingFilesService', () => {
 
     it('returns 404 to an outsider', async () => {
       await expect(service.downloadUrl(carol, meetingId, fileId)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prisma.meetingFile.findFirst).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('playbackUrl', () => {
+    const recording = {
+      ...uploadedFile,
+      kind: 'recording' as const,
+      originalName: 'call.mp4',
+      mimeType: 'video/mp4',
+    };
+
+    it.each([
+      ['owner', alice],
+      ['participant', bob],
+    ])('returns an inline, long-lived URL of a recording to the %s', async (_role, user) => {
+      prisma.meetingFile.findFirst.mockResolvedValue(recording);
+      storage.presignDownload.mockResolvedValue('http://s3/play');
+
+      await expect(service.playbackUrl(user, meetingId, fileId)).resolves.toEqual({
+        url: 'http://s3/play',
+      });
+      expect(prisma.meetingFile.findFirst).toHaveBeenCalledWith({
+        where: { id: fileId, meetingId, uploadStatus: 'uploaded', kind: 'recording' },
+      });
+      expect(storage.presignDownload).toHaveBeenCalledWith(recording.storageKey, {
+        fileName: 'call.mp4',
+        contentType: 'video/mp4',
+        inline: true,
+        expiresIn: 4 * 60 * 60,
+      });
+    });
+
+    it('returns 404 for a document or a missing file', async () => {
+      prisma.meetingFile.findFirst.mockResolvedValue(null);
+
+      await expect(service.playbackUrl(alice, meetingId, fileId)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(storage.presignDownload).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 for a malformed file id', async () => {
+      await expect(service.playbackUrl(alice, meetingId, 'nope')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prisma.meetingFile.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 to an outsider', async () => {
+      await expect(service.playbackUrl(carol, meetingId, fileId)).rejects.toBeInstanceOf(
         NotFoundException,
       );
       expect(prisma.meetingFile.findFirst).not.toHaveBeenCalled();

@@ -65,31 +65,33 @@ enum PreviewState {
 
 /// A file attached to a meeting. The bytes live in S3 under `storageKey`; this row is the metadata.
 model MeetingFile {
-  id                String          @id @default(uuid()) @db.Uuid
-  meetingId         String          @map("meeting_id") @db.Uuid
-  meeting           Meeting         @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  id                  String          @id @default(uuid()) @db.Uuid
+  meetingId           String          @map("meeting_id") @db.Uuid
+  meeting             Meeting         @relation(fields: [meetingId], references: [id], onDelete: Cascade)
   /// Restrict: a user who uploaded to someone else's meeting cannot be deleted until their files
   /// are handled (a cascade would drop rows but leave the objects in storage). Note that deleting a
   /// user still cascades to the meetings they own and, through them, to those meetings' files.
-  uploaderId        String          @map("uploader_id") @db.Uuid
-  uploader          User            @relation(fields: [uploaderId], references: [id], onDelete: Restrict)
-  originalName      String          @map("original_name")
-  mimeType          String          @map("mime_type")
+  uploaderId          String          @map("uploader_id") @db.Uuid
+  uploader            User            @relation(fields: [uploaderId], references: [id], onDelete: Restrict)
+  originalName        String          @map("original_name")
+  mimeType            String          @map("mime_type")
   /// BigInt: recordings up to 2 GB do not fit in int4.
-  size              BigInt
+  size                BigInt
   /// Final object key of the checked copy (`meetings/{meetingId}/files/{id}/{checkId}`; files
   /// completed before per-attempt keys have `meetings/{meetingId}/files/{id}`). Uploads land in
   /// `…/uploads/{id}` first.
-  storageKey        String          @unique @map("storage_key")
-  kind              MeetingFileKind
-  uploadStatus      UploadStatus    @default(pending) @map("upload_status")
-  uploadedAt        DateTime?       @map("uploaded_at")
-  previewState      PreviewState    @default(pending) @map("preview_state")
-  previewKey        String?         @map("preview_key")
-  previewAttempts   Int             @default(0) @map("preview_attempts")
-  previewLeaseUntil DateTime?       @map("preview_lease_until")
-  createdAt         DateTime        @default(now()) @map("created_at")
-  updatedAt         DateTime        @updatedAt @map("updated_at")
+  storageKey          String          @unique @map("storage_key")
+  kind                MeetingFileKind
+  uploadStatus        UploadStatus    @default(pending) @map("upload_status")
+  uploadedAt          DateTime?       @map("uploaded_at")
+  previewState        PreviewState    @default(pending) @map("preview_state")
+  previewKey          String?         @map("preview_key")
+  /// A small square crop of the preview for the files list; null for previews made before it existed.
+  previewThumbnailKey String?         @map("preview_thumbnail_key")
+  previewAttempts     Int             @default(0) @map("preview_attempts")
+  previewLeaseUntil   DateTime?       @map("preview_lease_until")
+  createdAt           DateTime        @default(now()) @map("created_at")
+  updatedAt           DateTime        @updatedAt @map("updated_at")
 
   /// File list: uploaded files of a meeting, newest first.
   @@index([meetingId, uploadStatus, uploadedAt])
