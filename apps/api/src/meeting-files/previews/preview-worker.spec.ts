@@ -1,6 +1,10 @@
 import type { PrismaService } from '../../prisma/prisma.service.js';
 import type { StorageService } from '../../storage/storage.service.js';
-import type { PreviewGenerator, PreviewJob } from './preview-generator.js';
+import {
+  UnrenderableFileError,
+  type PreviewGenerator,
+  type PreviewJob,
+} from './preview-generator.js';
 import { previewKeyFor } from './preview-key.js';
 import {
   PREVIEW_CONCURRENCY,
@@ -117,6 +121,20 @@ describe('PreviewWorker', () => {
       [{ data: { previewLeaseUntil: Date } }],
     ];
     expect(data.previewLeaseUntil.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('marks an unrenderable file failed at once, without retrying', async () => {
+    queue([job(1, 1)]);
+    generator.generate.mockRejectedValue(new UnrenderableFileError('corrupted PDF'));
+
+    worker.kick();
+    await settle();
+
+    expect(prisma.meetingFile.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.meetingFile.updateMany).toHaveBeenCalledWith({
+      where: { id: 'file-1', previewState: 'pending' },
+      data: { previewState: 'failed', previewKey: null, previewLeaseUntil: null },
+    });
   });
 
   it('marks the preview failed after the last attempt', async () => {

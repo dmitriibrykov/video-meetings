@@ -9,7 +9,11 @@ import type { PreviewState } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { StorageService } from '../../storage/storage.service.js';
 import { previewKeyFor } from './preview-key.js';
-import { PreviewGenerator, type PreviewJob } from './preview-generator.js';
+import {
+  PreviewGenerator,
+  UnrenderableFileError,
+  type PreviewJob,
+} from './preview-generator.js';
 
 /** Jobs one process runs at once; rendering PDFs and video frames is CPU-heavy. */
 export const PREVIEW_CONCURRENCY = 2;
@@ -186,6 +190,13 @@ export class PreviewWorker implements OnApplicationBootstrap, OnApplicationShutd
 
   private async handleFailure(job: PreviewJob, error: unknown): Promise<void> {
     const reason = error instanceof Error ? error.message : String(error);
+    if (error instanceof UnrenderableFileError) {
+      // The content itself is the problem (e.g. a corrupted PDF): retrying cannot help. The file
+      // stays downloadable; only its preview is missing.
+      this.logger.warn(`Preview of file ${job.id} failed: ${reason}`);
+      await this.finish(job, 'failed');
+      return;
+    }
     if (job.attempts >= PREVIEW_MAX_ATTEMPTS) {
       this.logger.warn(
         `Preview of file ${job.id} failed after ${job.attempts} attempts: ${reason}`,

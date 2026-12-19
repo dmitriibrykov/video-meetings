@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import sharp, { type Sharp } from 'sharp';
 import type { Env } from '../../config/env.js';
@@ -37,17 +37,35 @@ const VIDEO_URL_TTL = 5 * 60;
 /** Where in a video the poster frame is taken, in seconds (the first frame is often black). */
 const POSTER_AT = 1;
 
-type Renderer = (job: PreviewJob, signal: AbortSignal) => Promise<Uint8Array>;
+/** Null: the file has nothing to show (e.g. a WebM with only an audio track). */
+type Renderer = (job: PreviewJob, signal: AbortSignal) => Promise<Uint8Array | null>;
+
+/**
+ * The file's content cannot be rendered (a corrupted PDF or image, an unreadable video, a missing
+ * tool): another attempt would fail the same way, so the preview is `failed` at once. Any other
+ * error (storage, network, the job's timeout) is worth a retry.
+ */
+export class UnrenderableFileError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'UnrenderableFileError';
+  }
+}
+
+/** ffmpeg's message when the input has no video stream (`-map 0:v:0?` selected nothing). */
+const NO_VIDEO_STREAM = 'does not contain any stream';
 
 /**
  * Renders the preview image of a file: a thumbnail for images, the first page for PDFs and a
- * poster frame for videos, always as WebP. Must stop when `signal` aborts (the job's timeout).
+ * poster frame for videos, always as WebP. Audio, Office documents and text have no preview
+ * (`unsupported`), without spawning anything. Must stop when `signal` aborts (the job's timeout).
  */
 @Injectable()
-export class PreviewGenerator {
+export class PreviewGenerator implements OnApplicationBootstrap {
+  private readonly logger = new Logger(PreviewGenerator.name);
   private readonly ffmpeg: string;
   private readonly pdftoppm: string;
-  /** Renderers by the stored (canonical) MIME type; other types have no preview. */
+  /** Renderers by the stored (canonical) MIME type; every other type is `unsupported`. */
   private readonly renderers: Readonly<Record<string, Renderer>> = {
     'image/png': (job, signal) => this.renderImage(job, signal),
     'image/jpeg': (job, signal) => this.renderImage(job, signal),
@@ -65,90 +83,165 @@ export class PreviewGenerator {
     this.pdftoppm = config.get('PDFTOPPM_PATH', { infer: true });
   }
 
+  /**
+   * Checks once that the native tools run, so a missing one shows up in the log at startup
+   * instead of as unexplained `failed` previews. The api starts either way.
+   */
+  onApplicationBootstrap(): void {
+    this.checkTools().catch((error: unknown) => {
+      this.logger.error(`Checking preview tools failed: ${String(error)}`);
+    });
+  }
+
   async generate(job: PreviewJob, signal: AbortSignal): Promise<PreviewResult> {
     const render = this.renderers[job.mimeType];
     if (!render) return { state: 'unsupported' };
-    return { state: 'ready', body: await render(job, signal) };
+    const body = await render(job, signal);
+    return body ? { state: 'ready', body } : { state: 'unsupported' };
   }
 
-  /** Streams the image into sharp, never holding the original in memory. */
-  private async renderImage(job: PreviewJob, signal: AbortSignal): Promise<Uint8Array> {
-    const source = await this.storage.getStream(job.storageKey, signal);
-    const image = sharp({ limitInputPixels: MAX_INPUT_PIXELS });
-    // Both together: if either fails, the other's rejection is handled too.
-    const [, output] = await Promise.all([
-      pipeline(source, image, { signal }),
-      toWebp(image).toBuffer(),
-    ]);
-    return output;
-  }
-
-  /**
-   * pdftoppm needs a seekable file (the cross-reference table is at the end), so the PDF (at most
-   * 100 MB) is copied to a temporary directory, removed afterwards whatever happens.
-   */
-  private async renderPdf(job: PreviewJob, signal: AbortSignal): Promise<Uint8Array> {
-    const dir = await mkdtemp(join(tmpdir(), 'preview-'));
-    try {
-      const input = join(dir, 'input.pdf');
-      await pipeline(
-        await this.storage.getStream(job.storageKey, signal),
-        createWriteStream(input),
-        {
-          signal,
-        },
-      );
-      // No output root: with -singlefile, the PNG goes to stdout.
-      const png = await runTool(
-        this.pdftoppm,
-        ['-f', '1', '-l', '1', '-singlefile', '-png', '-scale-to', String(PREVIEW_MAX_SIDE), input],
-        { signal, maxStdout: MAX_FRAME_BYTES },
-      );
-      if (png.length === 0) throw new Error('pdftoppm rendered no page');
-      return await fromFrame(png);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
+  async checkTools(): Promise<void> {
+    const tools = [
+      { name: 'ffmpeg', command: this.ffmpeg, args: ['-version'], for: 'video posters' },
+      { name: 'pdftoppm', command: this.pdftoppm, args: ['-v'], for: 'PDF previews' },
+    ];
+    for (const tool of tools) {
+      try {
+        await runTool(tool.command, tool.args, {
+          signal: AbortSignal.timeout(10_000),
+          maxStdout: 1024 ** 2,
+        });
+      } catch (error) {
+        this.logger.error(
+          `${tool.name} (${tool.command}) is not usable, ${tool.for} will fail: ` +
+            `${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     }
+  }
+
+  /** Images are decoded from a local copy, so a decoding error is told apart from a download one. */
+  private renderImage(job: PreviewJob, signal: AbortSignal): Promise<Uint8Array> {
+    return this.withLocalCopy(job, signal, (input) =>
+      rendering(signal, 'image', () =>
+        toWebp(sharp(input, { limitInputPixels: MAX_INPUT_PIXELS })).toBuffer(),
+      ),
+    );
+  }
+
+  /** pdftoppm needs a seekable file: the cross-reference table is at the end. */
+  private renderPdf(job: PreviewJob, signal: AbortSignal): Promise<Uint8Array> {
+    return this.withLocalCopy(job, signal, async (input) => {
+      // No output root: with -singlefile, the PNG goes to stdout.
+      const png = await rendering(signal, 'PDF', () =>
+        runTool(
+          this.pdftoppm,
+          [
+            '-f',
+            '1',
+            '-l',
+            '1',
+            '-singlefile',
+            '-png',
+            '-scale-to',
+            String(PREVIEW_MAX_SIDE),
+            input,
+          ],
+          { signal, maxStdout: MAX_FRAME_BYTES },
+        ),
+      );
+      if (png.length === 0) throw new UnrenderableFileError('pdftoppm rendered no page');
+      return fromFrame(png, signal);
+    });
   }
 
   /**
    * ffmpeg reads the video through a presigned URL and seeks with Range requests: it fetches the
    * headers, the index and a few KB around the frame, never the whole recording.
    */
-  private async renderVideo(job: PreviewJob, signal: AbortSignal): Promise<Uint8Array> {
+  private async renderVideo(job: PreviewJob, signal: AbortSignal): Promise<Uint8Array | null> {
     const url = await this.storage.presignInternalGet(job.storageKey, VIDEO_URL_TTL);
     let frame = await this.videoFrame(url, POSTER_AT, signal);
     // A clip shorter than POSTER_AT gives no frame there: take the first one.
-    if (frame.length === 0) frame = await this.videoFrame(url, 0, signal);
-    if (frame.length === 0) throw new Error('The video has no frame to show');
-    return fromFrame(frame);
+    if (frame?.length === 0) frame = await this.videoFrame(url, 0, signal);
+    if (frame === null) return null;
+    if (frame.length === 0) throw new UnrenderableFileError('The video has no frame to show');
+    return fromFrame(frame, signal);
   }
 
-  private videoFrame(url: string, at: number, signal: AbortSignal): Promise<Buffer> {
-    return runTool(
-      this.ffmpeg,
-      [
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-nostdin',
-        // Before -i: a fast seek in the input.
-        '-ss',
-        String(at),
-        '-i',
-        url,
-        '-frames:v',
-        '1',
-        '-vf',
-        `scale='min(${PREVIEW_MAX_SIDE},iw)':-2`,
-        '-f',
-        'image2pipe',
-        '-c:v',
-        'png',
-        'pipe:1',
-      ],
-      { signal, maxStdout: MAX_FRAME_BYTES },
-    );
+  /** A PNG of the frame at `at` seconds, empty past the end, or null without a video track. */
+  private async videoFrame(url: string, at: number, signal: AbortSignal): Promise<Buffer | null> {
+    try {
+      return await rendering(signal, 'video', () =>
+        runTool(
+          this.ffmpeg,
+          [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-nostdin',
+            // Before -i: a fast seek in the input.
+            '-ss',
+            String(at),
+            '-i',
+            url,
+            // The first video stream, if any (`?`): a WebM may hold only audio.
+            '-map',
+            '0:v:0?',
+            '-frames:v',
+            '1',
+            '-vf',
+            `scale='min(${PREVIEW_MAX_SIDE},iw)':-2`,
+            '-f',
+            'image2pipe',
+            '-c:v',
+            'png',
+            'pipe:1',
+          ],
+          { signal, maxStdout: MAX_FRAME_BYTES },
+        ),
+      );
+    } catch (error) {
+      if (error instanceof UnrenderableFileError && error.message.includes(NO_VIDEO_STREAM)) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Downloads the file (at most 100 MB: images and PDFs are documents) to a temporary directory,
+   * runs `render` on it and removes the directory whatever happens. Download errors stay
+   * retryable; `render` decides what is unrenderable.
+   */
+  private async withLocalCopy<T>(
+    job: PreviewJob,
+    signal: AbortSignal,
+    render: (path: string) => Promise<T>,
+  ): Promise<T> {
+    const dir = await mkdtemp(join(tmpdir(), 'preview-'));
+    try {
+      const input = join(dir, 'input');
+      const source = await this.storage.getStream(job.storageKey, signal);
+      await pipeline(source, createWriteStream(input), { signal });
+      return await render(input);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+}
+
+/**
+ * Runs a step that reads the file's content. Its errors mean the content cannot be rendered,
+ * unless the job was aborted (the timeout), which is retried.
+ */
+async function rendering<T>(signal: AbortSignal, what: string, step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (error) {
+    if (signal.aborted || error instanceof UnrenderableFileError) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new UnrenderableFileError(`Cannot render the ${what}: ${reason}`, { cause: error });
   }
 }
 
@@ -160,6 +253,9 @@ function toWebp(image: Sharp): Sharp {
     .webp({ quality: 80 });
 }
 
-async function fromFrame(png: Buffer): Promise<Uint8Array> {
-  return toWebp(sharp(png, { limitInputPixels: MAX_INPUT_PIXELS })).toBuffer();
+/** Converts a PNG frame from ffmpeg or pdftoppm. */
+function fromFrame(png: Buffer, signal: AbortSignal): Promise<Uint8Array> {
+  return rendering(signal, 'frame', () =>
+    toWebp(sharp(png, { limitInputPixels: MAX_INPUT_PIXELS })).toBuffer(),
+  );
 }

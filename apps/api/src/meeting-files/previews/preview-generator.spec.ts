@@ -3,10 +3,18 @@ import type { ConfigService } from '@nestjs/config';
 import sharp from 'sharp';
 import type { Env } from '../../config/env.js';
 import type { StorageService } from '../../storage/storage.service.js';
-import { PREVIEW_MAX_SIDE, PreviewGenerator, type PreviewJob } from './preview-generator.js';
-import { runTool } from './run-tool.js';
+import {
+  PREVIEW_MAX_SIDE,
+  PreviewGenerator,
+  UnrenderableFileError,
+  type PreviewJob,
+} from './preview-generator.js';
+import { runTool, ToolError } from './run-tool.js';
 
-vi.mock('./run-tool.js', () => ({ runTool: vi.fn() }));
+vi.mock('./run-tool.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./run-tool.js')>()),
+  runTool: vi.fn(),
+}));
 
 const runToolMock = vi.mocked(runTool);
 
@@ -69,10 +77,38 @@ describe('PreviewGenerator', () => {
     await expectWebp(result.body, 100, 50);
   });
 
-  it('fails on bytes that are not an image', async () => {
+  it('reports bytes that are not an image as unrenderable', async () => {
     storage.getStream.mockResolvedValue(Readable.from([Buffer.from('not an image')]));
 
-    await expect(generator.generate(job('image/png'), signal())).rejects.toThrow();
+    await expect(generator.generate(job('image/png'), signal())).rejects.toBeInstanceOf(
+      UnrenderableFileError,
+    );
+  });
+
+  it('keeps a download error retryable', async () => {
+    storage.getStream.mockRejectedValue(new Error('storage timeout'));
+
+    const error = await generator.generate(job('image/png'), signal()).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(UnrenderableFileError);
+  });
+
+  it.each([
+    ['audio/mpeg', 'recording'],
+    ['audio/mp4', 'recording'],
+    ['audio/wav', 'recording'],
+    ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'document'],
+    ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'document'],
+    ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'document'],
+    ['text/plain', 'document'],
+    ['text/markdown', 'document'],
+  ] as const)('marks %s unsupported without reading it', async (mimeType, kind) => {
+    await expect(generator.generate(job(mimeType, kind), signal())).resolves.toEqual({
+      state: 'unsupported',
+    });
+    expect(storage.getStream).not.toHaveBeenCalled();
+    expect(runToolMock).not.toHaveBeenCalled();
   });
 
   it('renders the first page of a PDF from a temporary copy', async () => {
@@ -87,9 +123,33 @@ describe('PreviewGenerator', () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) as unknown }),
     );
     const args = runToolMock.mock.calls[0]?.[1] ?? [];
-    expect(args.at(-1)).toMatch(/preview-.+[/\\]input\.pdf$/);
+    expect(args.at(-1)).toMatch(/preview-.+[/\\]input$/);
     if (result.state !== 'ready') throw new Error('expected a preview');
     await expectWebp(result.body, 679, PREVIEW_MAX_SIDE);
+  });
+
+  it('reports a PDF that pdftoppm rejects as unrenderable', async () => {
+    storage.getStream.mockResolvedValue(Readable.from([Buffer.from('%PDF-1.7\ngarbage')]));
+    runToolMock.mockRejectedValue(new ToolError("pdftoppm exited with 1: Couldn't read xref", 1));
+
+    await expect(generator.generate(job('application/pdf'), signal())).rejects.toBeInstanceOf(
+      UnrenderableFileError,
+    );
+  });
+
+  it('keeps a tool killed by the timeout retryable', async () => {
+    const controller = new AbortController();
+    storage.getStream.mockResolvedValue(Readable.from([Buffer.from('%PDF-1.7\n')]));
+    runToolMock.mockImplementation(() => {
+      controller.abort();
+      return Promise.reject(new ToolError('pdftoppm was aborted', null));
+    });
+
+    const error = await generator
+      .generate(job('application/pdf'), controller.signal)
+      .catch((e: unknown) => e);
+
+    expect(error).not.toBeInstanceOf(UnrenderableFileError);
   });
 
   it('fails when pdftoppm renders nothing', async () => {
@@ -122,6 +182,41 @@ describe('PreviewGenerator', () => {
       await expectWebp(result.body, PREVIEW_MAX_SIDE, 540);
     },
   );
+
+  it('marks a video without a video track (an audio-only WebM) unsupported', async () => {
+    storage.presignInternalGet.mockResolvedValue('http://storage/video?sig');
+    runToolMock.mockRejectedValue(
+      new ToolError('ffmpeg exited with 234: Output file does not contain any stream', 234),
+    );
+
+    await expect(generator.generate(job('video/webm', 'recording'), signal())).resolves.toEqual({
+      state: 'unsupported',
+    });
+  });
+
+  it('reports an unreadable video as unrenderable', async () => {
+    storage.presignInternalGet.mockResolvedValue('http://storage/video?sig');
+    runToolMock.mockRejectedValue(new ToolError('ffmpeg exited with 1: moov atom not found', 1));
+
+    await expect(
+      generator.generate(job('video/mp4', 'recording'), signal()),
+    ).rejects.toBeInstanceOf(UnrenderableFileError);
+  });
+
+  it('logs a missing tool at startup without failing', async () => {
+    runToolMock
+      .mockResolvedValueOnce(Buffer.from('ffmpeg version 8'))
+      .mockRejectedValueOnce(new ToolError('pdftoppm is not installed', null));
+    const log = vi.spyOn(
+      Reflect.get(generator, 'logger') as { error: (message: string) => void },
+      'error',
+    );
+
+    await expect(generator.checkTools()).resolves.toBeUndefined();
+
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]?.[0]).toContain('pdftoppm is not installed');
+  });
 
   it('takes the first frame of a clip shorter than a second', async () => {
     storage.presignInternalGet.mockResolvedValue('http://storage/video?sig');
