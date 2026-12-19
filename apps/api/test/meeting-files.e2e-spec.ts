@@ -479,6 +479,8 @@ describe('Meeting files (e2e)', () => {
       return started.file.id;
     }
 
+    // Runs the real sweep, which also removes stale pending rows of other runs in the shared dev
+    // database; hence `toBeGreaterThanOrEqual(1)` below.
     it('removes old pending uploads with their objects and keeps everything else', async () => {
       const old = await abandon('old.pdf');
       const fresh = await abandon('fresh.pdf');

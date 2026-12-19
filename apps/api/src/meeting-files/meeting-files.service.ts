@@ -45,10 +45,13 @@ export interface StartedUpload {
 /** Seconds a presigned upload is valid. A 2 GB recording on a slow link needs longer. */
 const UPLOAD_TTL: Record<MeetingFileKind, number> = { document: 15 * 60, recording: 60 * 60 };
 /**
- * A pending upload older than this is abandoned: its presigned POST expired long ago (the longest
- * window plus a margin for a slow `complete`).
+ * A pending upload older than this is abandoned. Storage checks a POST policy's expiry when the
+ * request arrives, not when it ends, so an upload that started in time may stream for hours: a
+ * 2 GB recording at 1 Mbit/s takes about 4.5 hours. Sweeping it mid-flight would lose it and
+ * leave an object no row points to, so the cutoff is far above any realistic upload. A pending
+ * row is invisible to everyone but its uploader, so waiting only costs storage.
  */
-export const ABANDONED_AFTER_MS = (Math.max(...Object.values(UPLOAD_TTL)) + 15 * 60) * 1000;
+export const ABANDONED_AFTER_MS = 24 * 60 * 60 * 1000;
 /** Abandoned uploads removed per sweep; the next sweep takes the rest. */
 const SWEEP_BATCH = 500;
 
@@ -199,6 +202,12 @@ export class MeetingFilesService {
     } catch (error) {
       await this.deleteObjects([storageKey]);
       throw error;
+    }
+    if (rejection === 'uploadIncomplete') {
+      // The copy does not match the upload (should not happen: the policy pins the size). Keep
+      // the row, as for a missing upload, so the client can retry.
+      await this.deleteObjects([storageKey]);
+      throw fileError(rejection);
     }
     if (rejection) {
       await this.discard(file, storageKey);

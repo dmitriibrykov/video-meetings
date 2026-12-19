@@ -360,7 +360,7 @@ describe('MeetingFilesService', () => {
       expect(prisma.meetingFile.updateMany).not.toHaveBeenCalled();
     });
 
-    it('rejects a copy of another size as uploadIncomplete and removes it', async () => {
+    it('rejects a copy of another size as uploadIncomplete, removing only the copy', async () => {
       uploadArrived();
       storage.head
         .mockResolvedValueOnce({ size: 5_000_000, contentType: 'application/pdf' })
@@ -370,7 +370,8 @@ describe('MeetingFilesService', () => {
         rejection(service.completeUpload(bob, meetingId, fileId)),
       ).resolves.toMatchObject({ status: 409, body: { code: 'uploadIncomplete' } });
       expect(storage.detectMimeType).not.toHaveBeenCalled();
-      expect(prisma.meetingFile.deleteMany).toHaveBeenCalled();
+      expect(storage.delete).toHaveBeenCalledWith([copiedKey()]);
+      expect(prisma.meetingFile.deleteMany).not.toHaveBeenCalled();
     });
 
     it('rejects a file over the limit of its kind as fileTooLarge', async () => {
@@ -501,8 +502,8 @@ describe('MeetingFilesService', () => {
       { id: 'f2', meetingId: 'm2', storageKey: 'meetings/m2/files/f2' },
     ];
 
-    it('waits for the longest upload window plus a margin', () => {
-      expect(ABANDONED_AFTER_MS).toBe(75 * 60 * 1000);
+    it('waits far longer than any realistic upload (24 hours)', () => {
+      expect(ABANDONED_AFTER_MS).toBe(24 * 60 * 60 * 1000);
     });
 
     it('removes stale pending rows first, then all their objects', async () => {

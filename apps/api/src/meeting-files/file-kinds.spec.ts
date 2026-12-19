@@ -91,6 +91,16 @@ describe('file kinds', () => {
       expect(checkContent(FILE_TYPES.mp4!, 'audio/x-m4a')).toBe('ok');
     });
 
+    it('accepts 3GP and QuickTime brands of real phone and Mac recordings', () => {
+      expect(checkContent(FILE_TYPES.mp4!, 'video/3gpp')).toBe('ok');
+      expect(checkContent(m4a, 'video/3gpp')).toBe('ok');
+      expect(checkContent(FILE_TYPES.mp4!, 'video/quicktime')).toBe('ok');
+    });
+
+    it('accepts an animated PNG as a PNG', () => {
+      expect(checkContent(FILE_TYPES.png!, 'image/apng')).toBe('ok');
+    });
+
     it('reports another allowed type as a mismatch', () => {
       expect(checkContent(pdf, 'image/png')).toBe('typeMismatch');
       expect(checkContent(pdf, 'text/plain')).toBe('typeMismatch');

@@ -428,7 +428,9 @@ Notes:
 const stale = await prisma.meetingFile.findMany({
   where: {
     uploadStatus: 'pending',
-    createdAt: { lt: new Date(Date.now() - (presignTtlMax + 15 * 60) * 1000) },
+    // 24 h, not presignTtlMax + 15 min: the policy expiry is checked when the POST arrives, so a
+    // slow 2 GB upload can stream for hours after it (changed in the Phase 3 review).
+    createdAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
   },
   select: { id: true, storageKey: true },
   take: 500,

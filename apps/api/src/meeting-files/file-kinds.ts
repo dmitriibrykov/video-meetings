@@ -16,6 +16,12 @@ export const SIZE_LIMITS: Record<MeetingFileKind, number> = {
 
 /** The MP4 container family: the `ftyp` brand often does not tell audio from video. */
 const MP4_FAMILY = ['video/mp4', 'audio/mp4', 'audio/x-m4a', 'video/x-m4v'];
+/**
+ * Brands `file-type` reports for real `.mp4`/`.m4a` recordings outside `MP4_FAMILY`: 3GP from
+ * phone cameras and voice recorders, `qt  ` from QuickTime exports. Same ISO BMFF container;
+ * they are stored and served with the canonical type, as attachments.
+ */
+const MP4_DETECTED = [...MP4_FAMILY, 'video/3gpp', 'video/3gpp2', 'video/quicktime'];
 
 export interface FileType {
   kind: MeetingFileKind;
@@ -40,7 +46,8 @@ const png: FileType = {
   kind: 'document',
   mimeType: 'image/png',
   declared: ['image/png'],
-  detected: ['image/png'],
+  // An animated PNG is still a PNG.
+  detected: ['image/png', 'image/apng'],
 };
 const jpeg: FileType = {
   kind: 'document',
@@ -74,13 +81,13 @@ const mp4: FileType = {
   kind: 'recording',
   mimeType: 'video/mp4',
   declared: MP4_FAMILY,
-  detected: MP4_FAMILY,
+  detected: MP4_DETECTED,
 };
 const m4a: FileType = {
   kind: 'recording',
   mimeType: 'audio/mp4',
   declared: [...MP4_FAMILY, 'audio/m4a'],
-  detected: MP4_FAMILY,
+  detected: MP4_DETECTED,
 };
 const webm: FileType = {
   kind: 'recording',
