@@ -5,9 +5,11 @@ import { getFormatter, getLocale, getTranslations } from 'next-intl/server';
 import { getMeetingFiles, type MeetingFile } from '@/lib/meeting-files';
 import { DeleteFileButton } from './delete-file-button';
 import { FileThumbnail } from './file-thumbnail';
+import { FileViewer } from './file-viewer';
 import { FileUpload } from './file-upload';
 import { FilesAnnouncerProvider } from './files-announcer';
 import { PendingPreviewsRefresh } from './pending-previews-refresh';
+import { isViewable } from './preview-kinds';
 
 const HEADING_ID = 'meeting-files-title';
 
@@ -73,7 +75,15 @@ async function FileList({ files }: { files: MeetingFile[] }) {
       <ul aria-label={t('listLabel')} className="flex flex-col divide-y divide-border">
         {files.map((file) => (
           <li key={file.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
-            <FileThumbnail file={file} />
+            {isViewable(file.mimeType) ? (
+              <FileViewer
+                downloadHref={downloadHref(locale, file)}
+                file={file}
+                thumbnail={<FileThumbnail file={file} />}
+              />
+            ) : (
+              <FileThumbnail file={file} />
+            )}
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               {/* Wrapped, not truncated: a tooltip would hide the full name from keyboard users. */}
               <p className="font-medium [overflow-wrap:anywhere]">{file.name}</p>
@@ -109,7 +119,7 @@ async function FileList({ files }: { files: MeetingFile[] }) {
                   isIconOnly: true,
                   className: 'shrink-0 max-md:size-11',
                 })}
-                href={`/${locale}/meetings/${file.meetingId}/files/${file.id}/download`}
+                href={downloadHref(locale, file)}
                 title={t('download', { name: file.name })}
               >
                 <Download aria-hidden className="size-4" />
@@ -123,6 +133,11 @@ async function FileList({ files }: { files: MeetingFile[] }) {
       </ul>
     </>
   );
+}
+
+/** The redirecting download Route Handler: every request gets a fresh presigned URL. */
+function downloadHref(locale: string, file: Pick<MeetingFile, 'id' | 'meetingId'>): string {
+  return `/${locale}/meetings/${file.meetingId}/files/${file.id}/download`;
 }
 
 const UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte'] as const;

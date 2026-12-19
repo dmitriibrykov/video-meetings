@@ -197,7 +197,16 @@
         "alreadyDeleted": "{name} was already deleted"
       },
       "preview": {
-        "pending": "Preparing preview…"
+        "pending": "Preparing preview…",
+        "open": "Preview {name}",
+        "close": "Close",
+        "download": "Download",
+        "firstPage": "First page",
+        "imageAlt": "Preview of {name}",
+        "pageAlt": "First page of {name}",
+        "pendingDescription": "The preview is being prepared. It will appear here in a moment.",
+        "unavailableTitle": "No preview available",
+        "unavailableDescription": "This file could not be shown. You can still download it."
       }
     }
   }

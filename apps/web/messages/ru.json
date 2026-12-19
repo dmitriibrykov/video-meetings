@@ -197,7 +197,16 @@
         "alreadyDeleted": "{name} уже был удалён"
       },
       "preview": {
-        "pending": "Готовим превью…"
+        "pending": "Готовим превью…",
+        "open": "Просмотреть {name}",
+        "close": "Закрыть",
+        "download": "Скачать",
+        "firstPage": "Первая страница",
+        "imageAlt": "Превью {name}",
+        "pageAlt": "Первая страница {name}",
+        "pendingDescription": "Превью готовится и скоро появится здесь.",
+        "unavailableTitle": "Превью недоступно",
+        "unavailableDescription": "Этот файл не удалось показать. Его по-прежнему можно скачать."
       }
     }
   }

@@ -1,0 +1,111 @@
+'use client';
+
+import { Alert, Button, Modal, Spinner } from '@heroui/react';
+import { buttonVariants } from '@heroui/styles';
+import { Download } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import type { ReactNode } from 'react';
+import type { MeetingFile } from '@/lib/meeting-files';
+
+type ViewerFile = Pick<MeetingFile, 'name' | 'mimeType' | 'previewState' | 'previewUrl'>;
+
+/**
+ * The thumbnail of an image or PDF as a button that opens the preview viewer: a modal with the
+ * large preview, or a fallback when it is not there (still rendering, or failed). The file can be
+ * downloaded from the viewer either way. `thumbnail` is the tile the list shows.
+ *
+ * The list refreshes itself while a preview is pending, so an open viewer gets the image as soon
+ * as the api's worker has rendered it.
+ */
+export function FileViewer({
+  file,
+  downloadHref,
+  thumbnail,
+}: {
+  file: ViewerFile;
+  downloadHref: string;
+  thumbnail: ReactNode;
+}) {
+  const t = useTranslations('meeting.files.preview');
+
+  return (
+    <Modal>
+      <Button
+        aria-label={t('open', { name: file.name })}
+        className="size-auto shrink-0 rounded-xl p-0"
+        variant="ghost"
+      >
+        {thumbnail}
+      </Button>
+      <Modal.Backdrop>
+        <Modal.Container placement="center" size="lg">
+          <Modal.Dialog>
+            <Modal.CloseTrigger aria-label={t('close')} />
+            <Modal.Header>
+              {/* Room on the right for the close button, which sits over the header. */}
+              <Modal.Heading className="pr-8 [overflow-wrap:anywhere]">{file.name}</Modal.Heading>
+              {file.mimeType === 'application/pdf' && file.previewState === 'ready' ? (
+                <p className="mt-1.5 text-sm leading-5 text-muted">{t('firstPage')}</p>
+              ) : null}
+            </Modal.Header>
+            <Modal.Body>
+              <PreviewContent file={file} />
+            </Modal.Body>
+            <Modal.Footer>
+              <Button className="max-md:h-11" slot="close" variant="tertiary">
+                {t('close')}
+              </Button>
+              {/* A plain link to the redirecting Route Handler, like the list's download link. */}
+              <a
+                className={buttonVariants({ variant: 'primary', className: 'max-md:h-11' })}
+                href={downloadHref}
+              >
+                <Download aria-hidden className="size-4" />
+                {t('download')}
+              </a>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </Modal>
+  );
+}
+
+function PreviewContent({ file }: { file: ViewerFile }) {
+  const t = useTranslations('meeting.files.preview');
+
+  if (file.previewState === 'ready' && file.previewUrl) {
+    return (
+      <div className="flex justify-center overflow-hidden rounded-2xl border border-border bg-surface-secondary">
+        {/* eslint-disable-next-line @next/next/no-img-element -- presigned, short-lived URL */}
+        <img
+          alt={t(file.mimeType === 'application/pdf' ? 'pageAlt' : 'imageAlt', { name: file.name })}
+          className="max-h-[65vh] w-auto max-w-full object-contain"
+          referrerPolicy="no-referrer"
+          src={file.previewUrl}
+        />
+      </div>
+    );
+  }
+
+  if (file.previewState === 'pending') {
+    return (
+      <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-border px-4 py-12 text-center">
+        <Spinner aria-hidden />
+        <p className="text-sm text-muted" role="status">
+          {t('pendingDescription')}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <Alert status="warning">
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Title>{t('unavailableTitle')}</Alert.Title>
+        <Alert.Description>{t('unavailableDescription')}</Alert.Description>
+      </Alert.Content>
+    </Alert>
+  );
+}
