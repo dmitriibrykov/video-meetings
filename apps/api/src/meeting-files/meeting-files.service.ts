@@ -20,6 +20,8 @@ import {
   TEXT_SAMPLE_BYTES,
 } from './file-kinds.js';
 import type { CreateFileDto } from './meeting-files.schemas.js';
+import { previewKeyFor } from './previews/preview-key.js';
+import { PreviewWorker } from './previews/preview-worker.js';
 
 /** A file as the api returns it. `size` is a number: JSON cannot carry a BigInt. */
 export interface MeetingFileDto {
@@ -119,6 +121,7 @@ export class MeetingFilesService {
     private readonly prisma: PrismaService,
     private readonly meetings: MeetingsService,
     private readonly storage: StorageService,
+    private readonly previews: PreviewWorker,
   ) {}
 
   /**
@@ -220,6 +223,8 @@ export class MeetingFilesService {
       data: { uploadStatus: 'uploaded', uploadedAt: new Date(), storageKey },
     });
     if (count === 0) await this.deleteObjects([storageKey]);
+    // The preview is rendered in the background; the response does not wait for it.
+    else this.previews.kick();
 
     // Best effort: a leftover upload object is never served, and the abandoned-upload sweeper or
     // meeting deletion removes it.
@@ -280,6 +285,8 @@ export class MeetingFilesService {
     if (count === 0) throw fileNotFound(); // deleted concurrently
 
     const keys = new Set([file.storageKey, uploadKeyFor(meetingId, file.id)]);
+    // The fixed key too: a preview job may have stored it after the row was read.
+    keys.add(previewKeyFor(meetingId, file.id));
     if (file.previewKey) keys.add(file.previewKey);
     try {
       for (const key of await this.storage.listKeys(fileKeyPrefix(meetingId, file.id))) {

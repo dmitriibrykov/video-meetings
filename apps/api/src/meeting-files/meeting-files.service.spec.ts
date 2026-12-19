@@ -3,6 +3,8 @@ import { Test } from '@nestjs/testing';
 import { MeetingsService } from '../meetings/meetings.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StorageService } from '../storage/storage.service.js';
+import { previewKeyFor } from './previews/preview-key.js';
+import { PreviewWorker } from './previews/preview-worker.js';
 import {
   ABANDONED_AFTER_MS,
   canDeleteFile,
@@ -73,6 +75,7 @@ describe('MeetingFilesService', () => {
     },
   };
   const meetings = { findOneForUser: vi.fn() };
+  const previews = { kick: vi.fn() };
   const storage = {
     presignUpload: vi.fn(),
     presignDownload: vi.fn(),
@@ -104,6 +107,7 @@ describe('MeetingFilesService', () => {
         { provide: PrismaService, useValue: prisma },
         { provide: MeetingsService, useValue: meetings },
         { provide: StorageService, useValue: storage },
+        { provide: PreviewWorker, useValue: previews },
       ],
     }).compile();
 
@@ -324,6 +328,8 @@ describe('MeetingFilesService', () => {
         prisma.meetingFile.updateMany.mock.invocationCallOrder[0] ?? 0,
       );
       expect(result).toEqual(toFileDto(uploadedFile, true));
+      // The preview job starts in the background, without delaying the response.
+      expect(previews.kick).toHaveBeenCalledTimes(1);
     });
 
     it('accepts UTF-8 text without magic bytes for a .md file', async () => {
@@ -414,6 +420,8 @@ describe('MeetingFilesService', () => {
         toFileDto(uploadedFile, true),
       );
       expect(storage.delete).toHaveBeenCalledWith([copiedKey()]);
+      // The winning complete already started the preview.
+      expect(previews.kick).not.toHaveBeenCalled();
     });
 
     it('still succeeds when the upload object cannot be removed', async () => {
@@ -654,7 +662,19 @@ describe('MeetingFilesService', () => {
       expect(storage.delete).toHaveBeenCalledWith([
         uploadedFile.storageKey,
         uploadKeyFor(meetingId, fileId),
+        previewKeyFor(meetingId, fileId),
       ]);
+    });
+
+    it('removes the preview key even when the row has not recorded it yet', async () => {
+      // A preview job may store the image after the row was read for deletion.
+      fileExists({ ...uploadedFile, previewKey: null });
+
+      await service.remove(bob, meetingId, fileId);
+
+      expect(storage.delete).toHaveBeenCalledWith(
+        expect.arrayContaining([previewKeyFor(meetingId, fileId)]),
+      );
     });
   });
 

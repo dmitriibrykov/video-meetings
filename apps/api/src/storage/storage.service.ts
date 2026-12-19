@@ -7,6 +7,7 @@ import {
   HeadObjectCommand,
   ListObjectsV2Command,
   NotFound,
+  PutObjectCommand,
   S3Client,
   type S3ClientConfig,
 } from '@aws-sdk/client-s3';
@@ -175,6 +176,13 @@ export class StorageService implements OnModuleDestroy {
     } finally {
       await tokenizer.close();
     }
+  }
+
+  /** Stores a small object the api produced itself (e.g. a preview image). */
+  async put(key: string, body: Uint8Array, contentType: string): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType }),
+    );
   }
 
   /** Deletes the objects; missing keys are not an error. */
