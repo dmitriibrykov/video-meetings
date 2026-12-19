@@ -206,7 +206,7 @@ describe('StorageService', () => {
   });
 
   describe('presignInternalGet', () => {
-    it('signs a GET for the internal endpoint, for the api\'s own tools', async () => {
+    it("signs a GET for the internal endpoint, for the api's own tools", async () => {
       const url = new URL(await storage.presignInternalGet('meetings/m1/files/f1/c', 300));
 
       expect(url.origin).toBe('http://storage.internal:3900');

@@ -9,11 +9,7 @@ import type { PreviewState } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { StorageService } from '../../storage/storage.service.js';
 import { previewKeyFor } from './preview-key.js';
-import {
-  PreviewGenerator,
-  UnrenderableFileError,
-  type PreviewJob,
-} from './preview-generator.js';
+import { PreviewGenerator, UnrenderableFileError, type PreviewJob } from './preview-generator.js';
 
 /** Jobs one process runs at once; rendering PDFs and video frames is CPU-heavy. */
 export const PREVIEW_CONCURRENCY = 2;
