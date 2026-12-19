@@ -79,7 +79,7 @@ async function FileList({ files }: { files: MeetingFile[] }) {
               <FileViewer
                 downloadHref={downloadHref(locale, file)}
                 file={file}
-                thumbnail={<FileThumbnail file={file} />}
+                thumbnail={<FileThumbnail interactive file={file} />}
               />
             ) : (
               <FileThumbnail file={file} />

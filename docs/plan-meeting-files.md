@@ -92,11 +92,11 @@ Decisions this plan relies on:
 
 **Tasks:**
 
-- [ ] Show the preview state in the list: the thumbnail when `ready`, a "processing" indicator when `pending`, and the type icon when `unsupported` or `failed`.
-- [ ] Add a preview viewer (a HeroUI modal): a large image for images, the first-page image for PDFs. A `failed` file can still be downloaded, and the viewer shows a fallback.
-- [ ] Add a player for recordings: `<video>` with the poster frame for MP4/WebM and `<audio>` for MP3/M4A/WAV, from presigned URLs (range requests, so seeking works).
-- [ ] Translate the new text into `en`/`ru`, and make the viewer and player keyboard-accessible with accessible names.
-- [ ] Check it with the `ui-ux-pro-max` skill and Playwright: thumbnails after a reload, the image and PDF preview, MP4 and MP3 playback with seeking, a corrupted PDF that doesn't break the page.
+- [x] Show the preview state in the list: the thumbnail when `ready`, a "processing" indicator when `pending`, and the type icon when `unsupported` or `failed`.
+- [x] Add a preview viewer (a HeroUI modal): a large image for images, the first-page image for PDFs. A `failed` file can still be downloaded, and the viewer shows a fallback.
+- [x] Add a player for recordings: `<video>` with the poster frame for MP4/WebM and `<audio>` for MP3/M4A/WAV, from presigned URLs (range requests, so seeking works).
+- [x] Translate the new text into `en`/`ru`, and make the viewer and player keyboard-accessible with accessible names.
+- [x] Check it with the `ui-ux-pro-max` skill and Playwright: thumbnails after a reload, the image and PDF preview, MP4 and MP3 playback with seeking, a corrupted PDF that doesn't break the page.
 
 **When ready:** In the browser, after a reload the list shows thumbnails for a PNG, a PDF and an MP4, and type icons for an MP3, a DOCX and a corrupted PDF. Opening a file shows its preview. The MP4 and MP3 play with working seeking. The page stays usable with the keyboard, and there's no access token in the HTML, JS or URLs.
 

@@ -39,7 +39,7 @@ export function FileViewer({
     <Modal>
       <Button
         aria-label={t(isRecording ? 'play' : 'open', { name: file.name })}
-        className="size-auto shrink-0 rounded-xl p-0"
+        className="group size-auto shrink-0 rounded-xl p-0"
         variant="ghost"
       >
         {thumbnail}
@@ -123,15 +123,10 @@ function PreviewBody({ file }: { file: ViewerFile }) {
 
   if (file.previewState === 'ready' && file.previewUrl) {
     return (
-      <div className="flex justify-center overflow-hidden rounded-2xl border border-border bg-surface-secondary">
-        {/* eslint-disable-next-line @next/next/no-img-element -- presigned, short-lived URL */}
-        <img
-          alt={t(file.mimeType === 'application/pdf' ? 'pageAlt' : 'imageAlt', { name: file.name })}
-          className="max-h-[65vh] w-auto max-w-full object-contain"
-          referrerPolicy="no-referrer"
-          src={file.previewUrl}
-        />
-      </div>
+      <PreviewImage
+        alt={t(file.mimeType === 'application/pdf' ? 'pageAlt' : 'imageAlt', { name: file.name })}
+        src={file.previewUrl}
+      />
     );
   }
 
@@ -152,5 +147,31 @@ function PreviewBody({ file }: { file: ViewerFile }) {
         <Alert.Description>{t('unavailableDescription')}</Alert.Description>
       </Alert.Content>
     </Alert>
+  );
+}
+
+/**
+ * The large preview image. Until it has loaded, the frame keeps a minimum height with a spinner,
+ * so the dialog does not jump from a sliver to full size. It is not reset when `src` changes (the
+ * list's refresh signs a new URL): the browser keeps showing the old image until the new one is in.
+ */
+function PreviewImage({ src, alt }: { src: string; alt: string }) {
+  const [loaded, setLoaded] = useState(false);
+
+  return (
+    <div
+      className={`relative flex items-center justify-center overflow-hidden rounded-2xl border border-border bg-surface-secondary ${loaded ? '' : 'min-h-64'}`}
+    >
+      {loaded ? null : <Spinner aria-hidden className="absolute" />}
+      {/* eslint-disable-next-line @next/next/no-img-element -- presigned, short-lived URL */}
+      <img
+        alt={alt}
+        className="max-h-[65vh] w-auto max-w-full object-contain"
+        referrerPolicy="no-referrer"
+        src={src}
+        onError={() => setLoaded(true)}
+        onLoad={() => setLoaded(true)}
+      />
+    </div>
   );
 }
