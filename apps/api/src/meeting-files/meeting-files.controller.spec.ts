@@ -39,6 +39,7 @@ describe('MeetingFilesController', () => {
     list: vi.fn(),
     downloadUrl: vi.fn(),
     previewUrl: vi.fn(),
+    playbackUrl: vi.fn(),
     remove: vi.fn(),
   };
 
@@ -115,6 +116,17 @@ describe('MeetingFilesController', () => {
         url: 'http://s3/signed',
       });
       expect(files.downloadUrl).toHaveBeenCalledWith(alice, meetingId, fileId);
+    });
+  });
+
+  describe('playback', () => {
+    it('returns the presigned playback URL', async () => {
+      files.playbackUrl.mockResolvedValue({ url: 'http://s3/play' });
+
+      await expect(controller.playback(alice, meetingId, fileId)).resolves.toEqual({
+        url: 'http://s3/play',
+      });
+      expect(files.playbackUrl).toHaveBeenCalledWith(alice, meetingId, fileId);
     });
   });
 

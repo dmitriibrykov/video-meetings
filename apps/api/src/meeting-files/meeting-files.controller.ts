@@ -59,6 +59,15 @@ export class MeetingFilesController {
     return this.files.downloadUrl(user, meetingId, fileId);
   }
 
+  @Get(':fileId/playback')
+  playback(
+    @CurrentUser() user: AuthUser,
+    @Param('meetingId') meetingId: string,
+    @Param('fileId') fileId: string,
+  ): Promise<{ url: string }> {
+    return this.files.playbackUrl(user, meetingId, fileId);
+  }
+
   @Get(':fileId/preview')
   preview(
     @CurrentUser() user: AuthUser,

@@ -814,4 +814,57 @@ describe('MeetingFilesService', () => {
       expect(prisma.meetingFile.findFirst).not.toHaveBeenCalled();
     });
   });
+
+  describe('playbackUrl', () => {
+    const recording = {
+      ...uploadedFile,
+      kind: 'recording' as const,
+      originalName: 'call.mp4',
+      mimeType: 'video/mp4',
+    };
+
+    it.each([
+      ['owner', alice],
+      ['participant', bob],
+    ])('returns an inline, long-lived URL of a recording to the %s', async (_role, user) => {
+      prisma.meetingFile.findFirst.mockResolvedValue(recording);
+      storage.presignDownload.mockResolvedValue('http://s3/play');
+
+      await expect(service.playbackUrl(user, meetingId, fileId)).resolves.toEqual({
+        url: 'http://s3/play',
+      });
+      expect(prisma.meetingFile.findFirst).toHaveBeenCalledWith({
+        where: { id: fileId, meetingId, uploadStatus: 'uploaded', kind: 'recording' },
+      });
+      expect(storage.presignDownload).toHaveBeenCalledWith(recording.storageKey, {
+        fileName: 'call.mp4',
+        contentType: 'video/mp4',
+        inline: true,
+        expiresIn: 4 * 60 * 60,
+      });
+    });
+
+    it('returns 404 for a document or a missing file', async () => {
+      prisma.meetingFile.findFirst.mockResolvedValue(null);
+
+      await expect(service.playbackUrl(alice, meetingId, fileId)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(storage.presignDownload).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 for a malformed file id', async () => {
+      await expect(service.playbackUrl(alice, meetingId, 'nope')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prisma.meetingFile.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 to an outsider', async () => {
+      await expect(service.playbackUrl(carol, meetingId, fileId)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prisma.meetingFile.findFirst).not.toHaveBeenCalled();
+    });
+  });
 });

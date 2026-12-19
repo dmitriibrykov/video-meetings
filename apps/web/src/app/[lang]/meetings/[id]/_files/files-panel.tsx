@@ -9,7 +9,7 @@ import { FileViewer } from './file-viewer';
 import { FileUpload } from './file-upload';
 import { FilesAnnouncerProvider } from './files-announcer';
 import { PendingPreviewsRefresh } from './pending-previews-refresh';
-import { isViewable } from './preview-kinds';
+import { canOpen } from './preview-kinds';
 
 const HEADING_ID = 'meeting-files-title';
 
@@ -75,7 +75,7 @@ async function FileList({ files }: { files: MeetingFile[] }) {
       <ul aria-label={t('listLabel')} className="flex flex-col divide-y divide-border">
         {files.map((file) => (
           <li key={file.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
-            {isViewable(file.mimeType) ? (
+            {canOpen(file) ? (
               <FileViewer
                 downloadHref={downloadHref(locale, file)}
                 file={file}

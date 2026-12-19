@@ -6,16 +6,22 @@ import { Download } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import type { MeetingFile } from '@/lib/meeting-files';
+import { MediaPlayer } from './media-player';
 
-type ViewerFile = Pick<MeetingFile, 'name' | 'mimeType' | 'previewState' | 'previewUrl'>;
+type ViewerFile = Pick<
+  MeetingFile,
+  'id' | 'meetingId' | 'name' | 'mimeType' | 'kind' | 'previewState' | 'previewUrl'
+>;
 
 /**
- * The thumbnail of an image or PDF as a button that opens the preview viewer: a modal with the
- * large preview, or a fallback when it is not there (still rendering, or failed). The file can be
- * downloaded from the viewer either way. `thumbnail` is the tile the list shows.
+ * The thumbnail of a file the page can open (see `canOpen`) as a button that opens the viewer, a
+ * modal with:
+ * - for an image or PDF, the large preview, or a fallback when it is not there (still rendering,
+ *   or failed). The list refreshes itself while a preview is pending, so an open viewer gets the
+ *   image as soon as the api's worker has rendered it;
+ * - for a recording, the player (`MediaPlayer`), with the poster frame for a video.
  *
- * The list refreshes itself while a preview is pending, so an open viewer gets the image as soon
- * as the api's worker has rendered it.
+ * The file can be downloaded from the viewer either way. `thumbnail` is the tile the list shows.
  */
 export function FileViewer({
   file,
@@ -27,11 +33,12 @@ export function FileViewer({
   thumbnail: ReactNode;
 }) {
   const t = useTranslations('meeting.files.preview');
+  const isRecording = file.kind === 'recording';
 
   return (
     <Modal>
       <Button
-        aria-label={t('open', { name: file.name })}
+        aria-label={t(isRecording ? 'play' : 'open', { name: file.name })}
         className="size-auto shrink-0 rounded-xl p-0"
         variant="ghost"
       >
@@ -49,7 +56,18 @@ export function FileViewer({
               ) : null}
             </Modal.Header>
             <Modal.Body>
-              <PreviewContent file={file} />
+              {/* Mounted while the modal is open: closing it stops playback. */}
+              {isRecording ? (
+                <MediaPlayer
+                  fileId={file.id}
+                  meetingId={file.meetingId}
+                  mimeType={file.mimeType}
+                  name={file.name}
+                  posterUrl={file.previewState === 'ready' ? file.previewUrl : null}
+                />
+              ) : (
+                <PreviewContent file={file} />
+              )}
             </Modal.Body>
             <Modal.Footer>
               <Button className="max-md:h-11" slot="close" variant="tertiary">

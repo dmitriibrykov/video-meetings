@@ -404,6 +404,44 @@ describe('Meeting files (e2e)', () => {
     );
   });
 
+  describe('playback', () => {
+    it('serves a recording inline with Range support, and 404 for a document', async () => {
+      const bytes = SAMPLES.mp4!;
+      const { fileId, completed } = await uploadAndComplete(
+        participantToken,
+        'call.mp4',
+        bytes,
+        'video/mp4',
+      );
+      expect(completed.status).toBe(200);
+
+      const playback = await request(app.getHttpServer())
+        .get(`/meetings/${meetingId}/files/${fileId}/playback`)
+        .set(auth(ownerToken))
+        .expect(200);
+      // Seeking: the media element asks for a byte range of the same URL.
+      const res = await fetch((playback.body as { url: string }).url, {
+        headers: { Range: 'bytes=4-15' },
+      });
+      expect(res.status).toBe(206);
+      expect(res.headers.get('content-type')).toBe('video/mp4');
+      expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes.subarray(4, 16));
+      // Garage sends the overridden disposition on full responses only; media elements ignore it.
+      const full = await fetch((playback.body as { url: string }).url);
+      expect(full.headers.get('content-disposition')).toMatch(/^inline; /);
+
+      const { file } = await uploadFile(ownerToken, 'notes.pdf', makePdf(1024));
+      await request(app.getHttpServer())
+        .get(`/meetings/${meetingId}/files/${file.id}/playback`)
+        .set(auth(ownerToken))
+        .expect(404);
+      await request(app.getHttpServer())
+        .get(`/meetings/${meetingId}/files/${fileId}/playback`)
+        .set(auth(outsiderToken))
+        .expect(404);
+    });
+  });
+
   describe('size limits', () => {
     const MB = 1024 ** 2;
 
@@ -609,6 +647,7 @@ describe('Meeting files (e2e)', () => {
       ['POST', () => `/meetings/${meetingId}/files/${fileId}/complete`],
       ['GET', () => `/meetings/${meetingId}/files`],
       ['GET', () => `/meetings/${meetingId}/files/${fileId}/download`],
+      ['GET', () => `/meetings/${meetingId}/files/${fileId}/playback`],
       ['DELETE', () => `/meetings/${meetingId}/files/${fileId}`],
     ])('gets 404 for %s %s', async (method, path) => {
       const server = request(app.getHttpServer());

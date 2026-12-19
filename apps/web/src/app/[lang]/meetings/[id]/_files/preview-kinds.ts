@@ -1,8 +1,15 @@
+import type { MeetingFile } from '@/lib/meeting-files';
+
 /**
- * How the meeting page opens a file, by its (canonical, api-assigned) MIME type: `view` shows
- * the preview image in the viewer (an image itself, or a PDF's first page), anything else is only
- * downloaded. The api renders previews of exactly these documents, so the two stay in step.
+ * Whether the meeting page opens a file in its viewer, by kind and (canonical, api-assigned) MIME
+ * type: recordings play there, images and PDFs show their preview image (the image itself, or a
+ * PDF's first page; the api renders previews of exactly these documents). Other documents (Office,
+ * text) are only downloaded.
  */
-export function isViewable(mimeType: string): boolean {
-  return mimeType.startsWith('image/') || mimeType === 'application/pdf';
+export function canOpen(file: Pick<MeetingFile, 'kind' | 'mimeType'>): boolean {
+  return (
+    file.kind === 'recording' ||
+    file.mimeType.startsWith('image/') ||
+    file.mimeType === 'application/pdf'
+  );
 }
