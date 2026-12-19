@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -149,6 +150,25 @@ export class StorageService implements OnModuleDestroy {
         CopySource: `${this.bucket}/${encodeURI(sourceKey)}`,
       }),
     );
+  }
+
+  /** The whole object as a Node stream. `signal` aborts the download. */
+  async getStream(key: string, signal?: AbortSignal): Promise<Readable> {
+    const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
+      abortSignal: signal,
+    });
+    if (!(res.Body instanceof Readable)) throw new Error(`Object ${key} has no readable body`);
+    return res.Body;
+  }
+
+  /**
+   * A presigned GET for the api's own processes (ffmpeg), signed for the internal endpoint. Tools
+   * that read it seek with Range requests, so they fetch only the bytes they need.
+   */
+  presignInternalGet(key: string, expiresIn: number): Promise<string> {
+    return getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
+      expiresIn,
+    });
   }
 
   /** Reads up to `length` bytes from the start of the object (a ranged GET). */

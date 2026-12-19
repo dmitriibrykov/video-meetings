@@ -5,6 +5,7 @@ import {
   HeadObjectCommand,
   ListObjectsV2Command,
   NotFound,
+  PutObjectCommand,
   S3Client,
   type GetObjectCommandOutput,
 } from '@aws-sdk/client-s3';
@@ -190,6 +191,44 @@ describe('StorageService', () => {
       serve(SAMPLES.txt);
 
       await expect(storage.detectMimeType('k')).resolves.toBeUndefined();
+    });
+  });
+
+  describe('getStream', () => {
+    it('returns the object body as a Node stream', async () => {
+      const body = Readable.from([Buffer.from('bytes')]);
+      s3.on(GetObjectCommand, { Bucket: 'meeting-files', Key: 'k' }).resolves({
+        Body: body as unknown as GetObjectCommandOutput['Body'],
+      });
+
+      await expect(storage.getStream('k')).resolves.toBe(body);
+    });
+  });
+
+  describe('presignInternalGet', () => {
+    it('signs a GET for the internal endpoint, for the api\'s own tools', async () => {
+      const url = new URL(await storage.presignInternalGet('meetings/m1/files/f1/c', 300));
+
+      expect(url.origin).toBe('http://storage.internal:3900');
+      expect(url.pathname).toBe('/meeting-files/meetings/m1/files/f1/c');
+      expect(url.searchParams.get('X-Amz-Expires')).toBe('300');
+      expect(url.search).not.toContain('x-amz-checksum');
+    });
+  });
+
+  describe('put', () => {
+    it('stores the body with its content type', async () => {
+      s3.on(PutObjectCommand).resolves({});
+      const body = new Uint8Array([1, 2, 3]);
+
+      await storage.put('meetings/m1/previews/f1.webp', body, 'image/webp');
+
+      expect(s3.commandCalls(PutObjectCommand)[0]?.args[0].input).toEqual({
+        Bucket: 'meeting-files',
+        Key: 'meetings/m1/previews/f1.webp',
+        Body: body,
+        ContentType: 'image/webp',
+      });
     });
   });
 
