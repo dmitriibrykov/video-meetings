@@ -195,6 +195,9 @@
         "errorTitle": "Не удалось удалить файл",
         "done": "{name} удалён",
         "alreadyDeleted": "{name} уже был удалён"
+      },
+      "preview": {
+        "pending": "Готовим превью…"
       }
     }
   }

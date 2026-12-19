@@ -195,6 +195,9 @@
         "errorTitle": "Could not delete the file",
         "done": "{name} deleted",
         "alreadyDeleted": "{name} was already deleted"
+      },
+      "preview": {
+        "pending": "Preparing preview…"
       }
     }
   }
