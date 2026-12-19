@@ -101,3 +101,9 @@ npm run typecheck -w web   # next typegen && tsc --noEmit
 - **Links that look like buttons** (e.g. the file download link) in Server Components: use a plain `<a>` with `buttonVariants` from `@heroui/styles` (not `@heroui/react`, whose components are client-only); HeroUI's focus ring applies to it.
 - **Touch targets**: controls in panels are at least 44px below `md` (`max-md:h-11` / `max-md:size-11` on HeroUI's 40px buttons). User content such as file names and emails wraps (`[overflow-wrap:anywhere]`) instead of being truncated, so keyboard users never need a hover tooltip to read it.
 - `AGENTS.md` is generated and updated by `next dev` itself — do not edit it manually; put your own rules here.
+
+## Test user
+
+No data leaks, it's a test user!
+Login: dmitriysemenov1994th@gmail.com
+Password: 12341234
