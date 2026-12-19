@@ -16,13 +16,17 @@ const GIVE_UP_AFTER_MS = 10 * 60_000;
  * Re-renders the files list while some preview is `pending`, so a thumbnail appears without a
  * reload once the api's background worker has rendered it. Renders nothing. Pauses while the tab
  * is hidden. Each `router.refresh()` fetches the server components again; client state (an open
- * dialog, an upload in progress) survives it.
+ * dialog, an upload in progress) survives it, and the images already shown come from the browser
+ * cache (their URLs stay the same for a while).
+ *
+ * `pendingIds` is the sorted, joined ids of the pending files: a new pending file (another upload)
+ * starts a new round with its own time limit, even when an older one was still pending.
  */
-export function PendingPreviewsRefresh({ active }: { active: boolean }) {
+export function PendingPreviewsRefresh({ pendingIds }: { pendingIds: string }) {
   const router = useRouter();
 
   useEffect(() => {
-    if (!active) return;
+    if (!pendingIds) return;
     const startedAt = performance.now();
     let delay = FIRST_DELAY_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -50,7 +54,7 @@ export function PendingPreviewsRefresh({ active }: { active: boolean }) {
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [active, router]);
+  }, [pendingIds, router]);
 
   return null;
 }

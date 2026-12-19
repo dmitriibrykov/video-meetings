@@ -94,6 +94,25 @@ describe('StorageService', () => {
       );
       expect(url.searchParams.get('response-content-disposition')).toMatch(/^inline; /);
     });
+
+    it('gives the same URL for the same signing date, with the asked Cache-Control', async () => {
+      const params = {
+        fileName: 'p.webp',
+        contentType: 'image/webp',
+        inline: true,
+        expiresIn: 3600,
+        signingDate: new Date('2026-12-19T10:15:00.000Z'),
+        cacheControl: 'private, max-age=3600, immutable',
+      };
+
+      const first = await storage.presignDownload('k', params);
+      const second = await storage.presignDownload('k', params);
+
+      expect(second).toBe(first);
+      const url = new URL(first);
+      expect(url.searchParams.get('X-Amz-Date')).toBe('20261219T101500Z');
+      expect(url.searchParams.get('response-cache-control')).toBe(params.cacheControl);
+    });
   });
 
   describe('head', () => {

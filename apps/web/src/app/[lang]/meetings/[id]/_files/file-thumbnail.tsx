@@ -4,9 +4,10 @@ import type { MeetingFile } from '@/lib/meeting-files';
 import { FileIcon } from './file-icon';
 
 /**
- * The square tile at the start of a file row: the preview image when it is `ready`, a spinner
+ * The square tile at the start of a file row: the preview's thumbnail when it is `ready`, a spinner
  * while it is `pending`, and the type icon when the type has no preview (`unsupported`) or it
- * could not be rendered (`failed`). Decorative: the row's name and state text describe the file.
+ * could not be rendered (`failed`). A `<span>`, since it sits inside the viewer's `<button>`, which
+ * may only contain inline content. Decorative: the row's name and state text describe the file.
  *
  * `interactive` is for a tile inside the viewer's trigger button (which carries the `group`
  * class): it darkens on hover, and a recording gets a play badge, so the tile reads as something
@@ -16,7 +17,7 @@ export function FileThumbnail({
   file,
   interactive = false,
 }: {
-  file: Pick<MeetingFile, 'kind' | 'mimeType' | 'previewState' | 'previewUrl'>;
+  file: Pick<MeetingFile, 'kind' | 'mimeType' | 'previewState' | 'thumbnailUrl'>;
   interactive?: boolean;
 }) {
   const hover = interactive
@@ -30,11 +31,11 @@ export function FileThumbnail({
       </span>
     ) : null;
 
-  if (file.previewState === 'ready' && file.previewUrl) {
+  if (file.previewState === 'ready' && file.thumbnailUrl) {
     return (
-      <div className={`${base} border border-border bg-surface-secondary`}>
-        {/* A plain <img>: the presigned URL expires within the hour and changes on every render,
-            so Next's image optimizer could not cache it. `alt=""`: the file name sits next to it. */}
+      <span className={`${base} border border-border bg-surface-secondary`}>
+        {/* A plain <img>: the presigned URL expires within the hour, so Next's image optimizer could
+            not cache it; the browser does. `alt=""`: the file name sits next to it. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           alt=""
@@ -43,21 +44,21 @@ export function FileThumbnail({
           decoding="async"
           loading="lazy"
           referrerPolicy="no-referrer"
-          src={file.previewUrl}
+          src={file.thumbnailUrl}
         />
         {badge}
-      </div>
+      </span>
     );
   }
 
   return (
-    <div className={`${base} bg-accent-soft text-accent-soft-foreground`}>
+    <span className={`${base} bg-accent-soft text-accent-soft-foreground`}>
       {file.previewState === 'pending' ? (
         <Spinner aria-hidden color="current" size="sm" />
       ) : (
         <FileIcon className="size-6" mimeType={file.mimeType} />
       )}
       {file.previewState === 'pending' ? null : badge}
-    </div>
+    </span>
   );
 }

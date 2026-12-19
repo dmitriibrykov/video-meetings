@@ -71,7 +71,13 @@ async function FileList({ files }: { files: MeetingFile[] }) {
 
   return (
     <>
-      <PendingPreviewsRefresh active={files.some((file) => file.previewState === 'pending')} />
+      <PendingPreviewsRefresh
+        pendingIds={files
+          .filter((file) => file.previewState === 'pending')
+          .map((file) => file.id)
+          .sort()
+          .join(',')}
+      />
       <ul aria-label={t('listLabel')} className="flex flex-col divide-y divide-border">
         {files.map((file) => (
           <li key={file.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">

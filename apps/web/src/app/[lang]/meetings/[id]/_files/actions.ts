@@ -127,27 +127,3 @@ async function errorCodeOf(response: Response): Promise<FilesErrorCode> {
   if (response.status >= 502 && response.status <= 504) return 'serverUnavailable';
   return 'unexpected';
 }
-
-export type PlaybackUrlResult = { url: string } | { error: FilesErrorCode };
-
-/**
- * `GET /meetings/:id/files/:fileId/playback`: a presigned URL a `<video>` or `<audio>` element
- * plays the recording from (inline, valid for hours, with Range support for seeking). Asked for
- * when the player opens, and again when the URL expires mid-playback. Carries an S3 signature,
- * not the access token, so it may reach the browser.
- */
-export async function getPlaybackUrl(
-  locale: unknown,
-  meetingId: unknown,
-  fileId: unknown,
-): Promise<PlaybackUrlResult> {
-  if (!hasLocale(routing.locales, locale) || !isUuid(meetingId) || !isUuid(fileId)) {
-    return { error: 'corruptedRequest' };
-  }
-
-  const response = await apiFetch(`/meetings/${meetingId}/files/${fileId}/playback`, {}, locale);
-  if (!response) return { error: 'serverUnavailable' };
-  if (!response.ok) return { error: await errorCodeOf(response) };
-  const { url } = (await response.json()) as { url: string };
-  return { url };
-}

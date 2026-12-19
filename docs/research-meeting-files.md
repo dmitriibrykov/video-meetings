@@ -299,6 +299,8 @@ Why this beats "a Server Action returns a URL, then the client navigates":
 
 **Thumbnails:** put presigned preview URLs directly in the list response (`previewUrl`, about 1 hour). One `<img>` per row through a redirect handler would cost a Next request and an api call each. The meeting page is dynamic (not cached), so the URLs are always fresh on render.
 
+**As built (Phase 6):** playback does not use a redirecting `media` route. The player fetches the URL as JSON from `files/[fileId]/playback/route.ts` and sets it as `src`, so it can ask for a new one and restore the position when it expires (a redirect would leave the element on the expired URL). Thumbnails come from a separate 160 px rendition (`thumbnailUrl`), and preview URLs are signed for fixed 15-minute windows with `Cache-Control`, so the list's auto-refresh while previews are pending reuses cached images.
+
 **Presign TTLs:** download 5 minutes; media 4 hours, because a long recording is played and sought for a long time after the first redirect. If the URL expires during playback, the media element fires `error`. The player can then reset `src` to the handler path and restore `currentTime`. Previews 1 hour.
 
 **`Content-Disposition` with non-ASCII names** (Russian file names are expected):

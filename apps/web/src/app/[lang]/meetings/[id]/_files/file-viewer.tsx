@@ -152,8 +152,9 @@ function PreviewBody({ file }: { file: ViewerFile }) {
 
 /**
  * The large preview image. Until it has loaded, the frame keeps a minimum height with a spinner,
- * so the dialog does not jump from a sliver to full size. It is not reset when `src` changes (the
- * list's refresh signs a new URL): the browser keeps showing the old image until the new one is in.
+ * so the dialog does not jump from a sliver to full size. It is not reset when `src` changes (a
+ * refresh in a new 15-minute signing window gives a new URL): the browser keeps showing the old
+ * image until the new one is in.
  */
 function PreviewImage({ src, alt }: { src: string; alt: string }) {
   const [loaded, setLoaded] = useState(false);

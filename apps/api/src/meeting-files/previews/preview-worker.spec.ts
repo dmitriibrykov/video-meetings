@@ -5,7 +5,7 @@ import {
   type PreviewGenerator,
   type PreviewJob,
 } from './preview-generator.js';
-import { previewKeyFor } from './preview-key.js';
+import { previewKeyFor, thumbnailKeyFor } from './preview-key.js';
 import {
   PREVIEW_CONCURRENCY,
   PREVIEW_MAX_ATTEMPTS,
@@ -64,21 +64,30 @@ describe('PreviewWorker', () => {
     });
   });
 
-  it('stores a ready preview under its key and records it', async () => {
-    queue([job(1)]);
+  it('stores a ready preview and its thumbnail under their keys and records both', async () => {
     const body = new Uint8Array([1, 2, 3]);
-    generator.generate.mockResolvedValue({ state: 'ready', body });
+    const thumbnail = new Uint8Array([4]);
+    generator.generate.mockResolvedValue({ state: 'ready', body, thumbnail });
+    queue([job(1)]);
 
     worker.kick();
     await settle();
 
-    const key = previewKeyFor('meeting', 'file-1');
-    expect(storage.put).toHaveBeenCalledWith(key, body, 'image/webp');
+    const keys = {
+      preview: previewKeyFor('meeting', 'file-1'),
+      thumbnail: thumbnailKeyFor('meeting', 'file-1'),
+    };
+    expect(storage.put).toHaveBeenCalledWith(keys.preview, body, 'image/webp');
+    expect(storage.put).toHaveBeenCalledWith(keys.thumbnail, thumbnail, 'image/webp');
     expect(prisma.meetingFile.updateMany).toHaveBeenCalledWith({
       where: { id: 'file-1', previewState: 'pending' },
-      data: { previewState: 'ready', previewKey: key, previewLeaseUntil: null },
+      data: {
+        previewState: 'ready',
+        previewKey: keys.preview,
+        previewThumbnailKey: keys.thumbnail,
+        previewLeaseUntil: null,
+      },
     });
-    expect(storage.delete).not.toHaveBeenCalled();
   });
 
   it('records unsupported without storing anything', async () => {
@@ -91,19 +100,31 @@ describe('PreviewWorker', () => {
     expect(storage.put).not.toHaveBeenCalled();
     expect(prisma.meetingFile.updateMany).toHaveBeenCalledWith({
       where: { id: 'file-1', previewState: 'pending' },
-      data: { previewState: 'unsupported', previewKey: null, previewLeaseUntil: null },
+      data: {
+        previewState: 'unsupported',
+        previewKey: null,
+        previewThumbnailKey: null,
+        previewLeaseUntil: null,
+      },
     });
   });
 
   it('removes the preview when the file was deleted while it was rendered', async () => {
     queue([job(1)]);
-    generator.generate.mockResolvedValue({ state: 'ready', body: new Uint8Array([1]) });
+    generator.generate.mockResolvedValue({
+      state: 'ready',
+      body: new Uint8Array([1]),
+      thumbnail: new Uint8Array([2]),
+    });
     prisma.meetingFile.updateMany.mockResolvedValue({ count: 0 });
 
     worker.kick();
     await settle();
 
-    expect(storage.delete).toHaveBeenCalledWith([previewKeyFor('meeting', 'file-1')]);
+    expect(storage.delete).toHaveBeenCalledWith([
+      previewKeyFor('meeting', 'file-1'),
+      thumbnailKeyFor('meeting', 'file-1'),
+    ]);
   });
 
   it('retries a failed attempt later by keeping the row pending with a short lease', async () => {
@@ -133,7 +154,12 @@ describe('PreviewWorker', () => {
     expect(prisma.meetingFile.updateMany).toHaveBeenCalledTimes(1);
     expect(prisma.meetingFile.updateMany).toHaveBeenCalledWith({
       where: { id: 'file-1', previewState: 'pending' },
-      data: { previewState: 'failed', previewKey: null, previewLeaseUntil: null },
+      data: {
+        previewState: 'failed',
+        previewKey: null,
+        previewThumbnailKey: null,
+        previewLeaseUntil: null,
+      },
     });
   });
 
@@ -146,7 +172,12 @@ describe('PreviewWorker', () => {
 
     expect(prisma.meetingFile.updateMany).toHaveBeenCalledWith({
       where: { id: 'file-1', previewState: 'pending' },
-      data: { previewState: 'failed', previewKey: null, previewLeaseUntil: null },
+      data: {
+        previewState: 'failed',
+        previewKey: null,
+        previewThumbnailKey: null,
+        previewLeaseUntil: null,
+      },
     });
   });
 

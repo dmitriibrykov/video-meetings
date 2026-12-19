@@ -20,7 +20,7 @@ import {
   TEXT_SAMPLE_BYTES,
 } from './file-kinds.js';
 import type { CreateFileDto } from './meeting-files.schemas.js';
-import { previewKeyFor } from './previews/preview-key.js';
+import { previewKeyFor, thumbnailKeyFor } from './previews/preview-key.js';
 import { PreviewWorker } from './previews/preview-worker.js';
 
 /** A file as the api returns it. `size` is a number: JSON cannot carry a BigInt. */
@@ -37,6 +37,11 @@ export interface MeetingFileDto {
    * an hour), otherwise null.
    */
   previewUrl: string | null;
+  /**
+   * A presigned URL of a small square crop of the preview, for the files list, when `previewState`
+   * is `ready` (the preview itself for previews made before thumbnails existed), otherwise null.
+   */
+  thumbnailUrl: string | null;
   uploader: { id: string; email: string };
   uploadedAt: Date | null;
   createdAt: Date;
@@ -70,8 +75,22 @@ const DOWNLOAD_TTL = 5 * 60;
  * mid-playback.
  */
 const PLAYBACK_TTL = 4 * 60 * 60;
-/** Seconds a preview URL is valid: the meeting page is rendered fresh, so an hour is plenty. */
+/**
+ * Preview and thumbnail URLs are signed for fixed windows of this length, not for the second of
+ * the request: every list in the same window gets the same URLs, so the browser serves the images
+ * from its cache instead of downloading them again on each refresh of the page.
+ */
+const PREVIEW_SIGNING_WINDOW_MS = 15 * 60 * 1000;
+/**
+ * Seconds a preview URL is valid from the start of its window, so at least 45 minutes after it was
+ * handed out: the meeting page is rendered fresh, so that is plenty.
+ */
 const PREVIEW_TTL = 60 * 60;
+/**
+ * The browser may keep a preview this long. A file's preview never changes (one key per file,
+ * rendered once), so a cached copy cannot go stale.
+ */
+const PREVIEW_CACHE_CONTROL = `private, max-age=${PREVIEW_TTL}, immutable`;
 
 const uuid = z.uuid();
 
@@ -106,7 +125,10 @@ export function uploadKeyFor(meetingId: string, fileId: string): string {
 export function toFileDto(
   file: FileWithUploader,
   canDelete: boolean,
-  previewUrl: string | null = null,
+  previewUrls: { previewUrl: string | null; thumbnailUrl: string | null } = {
+    previewUrl: null,
+    thumbnailUrl: null,
+  },
 ): MeetingFileDto {
   return {
     id: file.id,
@@ -116,7 +138,7 @@ export function toFileDto(
     size: Number(file.size),
     kind: file.kind,
     previewState: file.previewState,
-    previewUrl,
+    ...previewUrls,
     uploader: file.uploader,
     uploadedAt: file.uploadedAt,
     createdAt: file.createdAt,
@@ -264,7 +286,7 @@ export class MeetingFilesService {
     });
     return Promise.all(
       files.map(async (file) =>
-        toFileDto(file, canDeleteFile(user, file, meeting), await this.presignPreview(file)),
+        toFileDto(file, canDeleteFile(user, file, meeting), await this.presignPreviews(file)),
       ),
     );
   }
@@ -304,7 +326,7 @@ export class MeetingFilesService {
     const file = await this.prisma.meetingFile.findFirst({
       where: { id: fileId, meetingId, uploadStatus: 'uploaded' },
     });
-    const url = file ? await this.presignPreview(file) : null;
+    const url = file ? (await this.presignPreviews(file)).previewUrl : null;
     if (!url) throw new NotFoundException('Preview not found');
     return { url };
   }
@@ -349,7 +371,9 @@ export class MeetingFilesService {
     const keys = new Set([file.storageKey, uploadKeyFor(meetingId, file.id)]);
     // The fixed key too: a preview job may have stored it after the row was read.
     keys.add(previewKeyFor(meetingId, file.id));
+    keys.add(thumbnailKeyFor(meetingId, file.id));
     if (file.previewKey) keys.add(file.previewKey);
+    if (file.previewThumbnailKey) keys.add(file.previewThumbnailKey);
     try {
       for (const key of await this.storage.listKeys(fileKeyPrefix(meetingId, file.id))) {
         keys.add(key);
@@ -412,16 +436,34 @@ export class MeetingFilesService {
     return removed.length;
   }
 
-  /** Signing needs no request to storage, so a URL per listed file is cheap. */
-  private async presignPreview(file: MeetingFile): Promise<string | null> {
-    if (file.previewState !== 'ready' || !file.previewKey) return null;
-    return this.storage.presignDownload(file.previewKey, {
-      fileName: `${file.originalName}.webp`,
-      contentType: 'image/webp',
-      // Shown in <img>; WebP is an image type, never rendered as a document.
-      inline: true,
-      expiresIn: PREVIEW_TTL,
-    });
+  /**
+   * URLs of the preview and its thumbnail, or nulls while the file has no preview. Signing needs
+   * no request to storage, so URLs per listed file are cheap.
+   */
+  private async presignPreviews(
+    file: MeetingFile,
+  ): Promise<{ previewUrl: string | null; thumbnailUrl: string | null }> {
+    if (file.previewState !== 'ready' || !file.previewKey) {
+      return { previewUrl: null, thumbnailUrl: null };
+    }
+    const signingDate = new Date(
+      Math.floor(Date.now() / PREVIEW_SIGNING_WINDOW_MS) * PREVIEW_SIGNING_WINDOW_MS,
+    );
+    const sign = (key: string, suffix: string) =>
+      this.storage.presignDownload(key, {
+        fileName: `${file.originalName}${suffix}.webp`,
+        contentType: 'image/webp',
+        // Shown in <img>; WebP is an image type, never rendered as a document.
+        inline: true,
+        expiresIn: PREVIEW_TTL,
+        signingDate,
+        cacheControl: PREVIEW_CACHE_CONTROL,
+      });
+    const previewUrl = await sign(file.previewKey, '');
+    const thumbnailUrl = file.previewThumbnailKey
+      ? await sign(file.previewThumbnailKey, '-thumbnail')
+      : previewUrl;
+    return { previewUrl, thumbnailUrl };
   }
 
   private findFile(id: string): Promise<FileWithUploader | null> {
