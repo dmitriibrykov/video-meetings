@@ -153,8 +153,8 @@
         "description": "The server is unavailable or something went wrong. Please reload the page in a moment."
       },
       "upload": {
-        "choose": "Upload a file",
-        "hint": "Up to 2 GB",
+        "choose": "Choose a file",
+        "hint": "Documents up to 100 MB, recordings up to 2 GB",
         "uploading": "Uploading {name}",
         "finishing": "Saving {name}…",
         "cancel": "Cancel uploading {name}",
@@ -162,21 +162,40 @@
         "progress": "{name}: {percent}% uploaded",
         "done": "{name} uploaded",
         "canceled": "Upload of {name} canceled",
-        "errorTitle": "Could not upload the file"
+        "errorTitle": "Could not upload {name}",
+        "dropHere": "Drag a file here",
+        "errorTitleNoName": "Could not upload the file",
+        "dropTarget": "Drop area. Paste a copied file here.",
+        "waitForUpload": "Wait until the current upload finishes, then add the next file."
       },
       "errors": {
         "fileEmpty": "The file is empty.",
-        "fileTooLarge": "The file is too large. The limit is 2 GB.",
+        "fileTooLarge": "The file is too large. {kind, select, document {Documents can be up to 100 MB.} recording {Recordings can be up to 2 GB.} other {Documents can be up to 100 MB, recordings up to 2 GB.}}",
         "invalidInput": "This file cannot be uploaded. Check its name and type and try again.",
         "notFound": "The meeting or the file no longer exists. Reload the page.",
         "uploadFailed": "The upload was interrupted. Check your connection and try again.",
         "uploadIncomplete": "The file did not reach the storage completely. Please try again.",
         "serverUnavailable": "The server is unavailable. Please try again in a moment.",
         "unexpected": "Something went wrong on our side. Please try again.",
-        "corruptedRequest": "The request was corrupted. Please reload the page and try again."
+        "corruptedRequest": "The request was corrupted. Please reload the page and try again.",
+        "unsupportedType": "This file type is not supported. Upload a PDF, PNG, JPEG, WebP, TXT, Markdown, DOCX, PPTX or XLSX document, or an MP4, WebM, MP3, M4A or WAV recording.",
+        "typeMismatch": "The file content does not match its extension. Check that the file was not renamed.",
+        "forbidden": "Only the uploader or the meeting owner can delete this file.",
+        "multipleFiles": "Upload one file at a time.",
+        "notAFile": "Only files can be uploaded. Drag a file here or paste a copied file."
       },
       "emptyTitle": "No files yet",
-      "emptyDescription": "Upload documents or recordings, and everyone in the meeting will find them here."
+      "emptyDescription": "Upload documents or recordings, and everyone in the meeting will find them here.",
+      "delete": {
+        "trigger": "Delete {name}",
+        "title": "Delete {name}?",
+        "description": "Everyone in the meeting will lose access to this file. This cannot be undone.",
+        "cancel": "Keep file",
+        "confirm": "Delete file",
+        "errorTitle": "Could not delete the file",
+        "done": "{name} deleted",
+        "alreadyDeleted": "{name} was already deleted"
+      }
     }
   }
 }

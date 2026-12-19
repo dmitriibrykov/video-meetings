@@ -1,23 +1,35 @@
 import { z } from 'zod';
+import { MAX_FILE_SIZE } from './file-kinds';
 
-/** Mirrors `MAX_FILE_SIZE` of the api (`apps/api/src/meeting-files/meeting-files.schemas.ts`). */
-export const MAX_FILE_SIZE = 2 * 1024 ** 3;
 export const FILE_NAME_MAX_LENGTH = 255;
 
-/** Browsers leave `File.type` empty for types they do not know (e.g. `.md` on some systems). */
-export const FALLBACK_MIME_TYPE = 'application/octet-stream';
+/**
+ * Error codes the api returns in its `{ code }` body (`apps/api/src/meeting-files/file-errors.ts`)
+ * and the panel translates.
+ */
+export const API_ERROR_CODES = [
+  'fileTooLarge',
+  'unsupportedType',
+  'typeMismatch',
+  'uploadIncomplete',
+  'forbidden',
+] as const;
+
+export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 
 /**
- * Error codes of the files panel: returned by the Server Actions, or set by the client when the
- * upload to storage fails. Each one is a key in the `meeting.files.errors` namespace.
+ * Error codes of the files panel: returned by the Server Actions, or set by the client when its
+ * own checks or the upload to storage fail. Each one is a key in the `meeting.files.errors`
+ * namespace.
  */
 export type FilesErrorCode =
+  | ApiErrorCode
   | 'fileEmpty'
-  | 'fileTooLarge'
+  | 'multipleFiles'
+  | 'notAFile'
   | 'invalidInput'
   | 'notFound'
   | 'uploadFailed'
-  | 'uploadIncomplete'
   | 'serverUnavailable'
   | 'unexpected'
   | 'corruptedRequest';

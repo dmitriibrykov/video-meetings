@@ -16,6 +16,8 @@ export interface MeetingFile {
   kind: 'document' | 'recording';
   previewState: 'pending' | 'ready' | 'failed' | 'unsupported';
   uploader: { id: string; email: string };
+  /** Whether the current user may delete it: the uploader or the meeting owner. */
+  canDelete: boolean;
   uploadedAt: string | null;
   createdAt: string;
 }
