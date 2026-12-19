@@ -77,11 +77,11 @@ Decisions this plan relies on:
 
 **Tasks:**
 
-- [ ] Add a background preview job, started when an upload completes and not blocking it. At api startup and on a timer, re-run previews stuck in `pending`, so a restart never leaves them `pending` forever.
-- [ ] Generate previews: a resized thumbnail for PNG/JPEG/WebP, a first-page image for PDF, and a poster frame for MP4/WebM (ffmpeg). Store them in the bucket under a preview key and set the state to `ready`.
-- [ ] Set audio and Office files to `unsupported`. Any processing error (e.g. a corrupted PDF) sets `failed`, is logged, and does not affect the file or the api.
-- [ ] Add `GET …/files/:fileId/preview` (a presigned URL, 404 when there's no preview or the file is deleted) and include `previewState` in the list. Delete a file's preview object together with the file.
-- [ ] Add unit tests for state changes and recovery, and e2e tests showing PNG/PDF/MP4 → `ready` within 60 seconds, MP3/DOCX → `unsupported` and a corrupted PDF → `failed`. Document the native tools (ffmpeg, PDF renderer) and the job in `apps/api/CLAUDE.md` and the root `CLAUDE.md`.
+- [x] Add a background preview job, started when an upload completes and not blocking it. At api startup and on a timer, re-run previews stuck in `pending`, so a restart never leaves them `pending` forever.
+- [x] Generate previews: a resized thumbnail for PNG/JPEG/WebP, a first-page image for PDF, and a poster frame for MP4/WebM (ffmpeg). Store them in the bucket under a preview key and set the state to `ready`.
+- [x] Set audio and Office files to `unsupported`. Any processing error (e.g. a corrupted PDF) sets `failed`, is logged, and does not affect the file or the api.
+- [x] Add `GET …/files/:fileId/preview` (a presigned URL, 404 when there's no preview or the file is deleted) and include `previewState` in the list. Delete a file's preview object together with the file.
+- [x] Add unit tests for state changes and recovery, and e2e tests showing PNG/PDF/MP4 → `ready` within 60 seconds, MP3/DOCX → `unsupported` and a corrupted PDF → `failed`. Document the native tools (ffmpeg, PDF renderer) and the job in `apps/api/CLAUDE.md` and the root `CLAUDE.md`.
 
 **When ready:** After upload, the API reports `ready` with a preview URL for a PNG, a PDF and an MP4 within 60 seconds, `unsupported` for an MP3 and a DOCX, and `failed` for a corrupted PDF, which can still be downloaded. Restarting the api during processing leaves no file stuck in `pending`.
 
