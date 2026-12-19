@@ -54,6 +54,17 @@ export class UnrenderableFileError extends Error {
 
 /** ffmpeg's message when the input has no video stream (`-map 0:v:0?` selected nothing). */
 const NO_VIDEO_STREAM = 'does not contain any stream';
+/**
+ * ffmpeg's messages when the storage, not the file, is the problem (it is down, restarting, slow,
+ * or answers with an HTTP error): retryable.
+ */
+const STORAGE_UNREACHABLE =
+  /Connection refused|Connection reset|Connection timed out|timed out|Network is unreachable|Server returned|Input\/output error|I\/O error/i;
+/** ffmpeg demuxers by stored MIME type, so the container is never guessed from the content. */
+const VIDEO_DEMUXERS: Readonly<Record<string, string>> = {
+  'video/mp4': 'mov', // the ISO BMFF demuxer (mov, mp4, m4a, 3gp)
+  'video/webm': 'matroska', // Matroska and WebM
+};
 
 /**
  * Renders the preview image of a file: a thumbnail for images, the first page for PDFs and a
@@ -161,16 +172,22 @@ export class PreviewGenerator implements OnApplicationBootstrap {
    */
   private async renderVideo(job: PreviewJob, signal: AbortSignal): Promise<Uint8Array | null> {
     const url = await this.storage.presignInternalGet(job.storageKey, VIDEO_URL_TTL);
-    let frame = await this.videoFrame(url, POSTER_AT, signal);
+    const demuxer = VIDEO_DEMUXERS[job.mimeType] ?? 'mov';
+    let frame = await this.videoFrame(url, demuxer, POSTER_AT, signal);
     // A clip shorter than POSTER_AT gives no frame there: take the first one.
-    if (frame?.length === 0) frame = await this.videoFrame(url, 0, signal);
+    if (frame?.length === 0) frame = await this.videoFrame(url, demuxer, 0, signal);
     if (frame === null) return null;
     if (frame.length === 0) throw new UnrenderableFileError('The video has no frame to show');
     return fromFrame(frame, signal);
   }
 
   /** A PNG of the frame at `at` seconds, empty past the end, or null without a video track. */
-  private async videoFrame(url: string, at: number, signal: AbortSignal): Promise<Buffer | null> {
+  private async videoFrame(
+    url: string,
+    demuxer: string,
+    at: number,
+    signal: AbortSignal,
+  ): Promise<Buffer | null> {
     try {
       return await rendering(signal, 'video', () =>
         runTool(
@@ -180,6 +197,13 @@ export class PreviewGenerator implements OnApplicationBootstrap {
             '-loglevel',
             'error',
             '-nostdin',
+            // Only the storage URL over HTTP(S), read with the demuxer of the type checked at
+            // upload: ffmpeg's probing never picks a playlist or reference format that opens
+            // other URLs or local files.
+            '-protocol_whitelist',
+            'http,https,tcp,tls',
+            '-f',
+            demuxer,
             // Before -i: a fast seek in the input.
             '-ss',
             String(at),
@@ -202,8 +226,13 @@ export class PreviewGenerator implements OnApplicationBootstrap {
         ),
       );
     } catch (error) {
-      if (error instanceof UnrenderableFileError && error.message.includes(NO_VIDEO_STREAM)) {
-        return null;
+      if (!(error instanceof UnrenderableFileError)) throw error;
+      if (error.message.includes(NO_VIDEO_STREAM)) return null;
+      // ffmpeg reads the storage itself, so a storage outage is an error exit too: retry it.
+      if (STORAGE_UNREACHABLE.test(error.message)) {
+        throw new Error(`Storage unreachable while reading the video: ${error.message}`, {
+          cause: error,
+        });
       }
       throw error;
     }

@@ -208,7 +208,7 @@ describe('PreviewWorker', () => {
     await expect(worker.poll()).resolves.toBeUndefined();
   });
 
-  it('on shutdown aborts running jobs, leaves their rows for the lease, and stops claiming', async () => {
+  it('on module destroy aborts running jobs, hands their rows back and stops claiming', async () => {
     let aborted = false;
     queue([job(1)]);
     generator.generate.mockImplementation(
@@ -223,15 +223,39 @@ describe('PreviewWorker', () => {
 
     worker.kick();
     await settle();
-    worker.onApplicationShutdown();
-    await settle();
+    await worker.onModuleDestroy();
 
     expect(aborted).toBe(true);
-    expect(prisma.meetingFile.updateMany).not.toHaveBeenCalled();
+    // Before Prisma disconnects: lease cleared, the interrupted attempt not counted.
+    expect(prisma.meetingFile.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.meetingFile.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['file-1'] }, previewState: 'pending' },
+      data: { previewLeaseUntil: null, previewAttempts: { decrement: 1 } },
+    });
 
     prisma.$queryRaw.mockClear();
     worker.kick();
+    await worker.poll();
     await settle();
     expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('on module destroy with no jobs running touches nothing', async () => {
+    await worker.onModuleDestroy();
+
+    expect(prisma.meetingFile.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('compares leases with a time from the api, never the session-local now()', async () => {
+    queue();
+
+    await worker.poll();
+
+    for (const mock of [prisma.$queryRaw, prisma.$executeRaw]) {
+      const [strings, ...values] = mock.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+      expect(strings.join('?')).not.toMatch(/now\(\)/i);
+      expect(values.some((value) => value instanceof Date)).toBe(true);
+    }
   });
 });

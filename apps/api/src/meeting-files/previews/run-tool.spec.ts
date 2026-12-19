@@ -1,4 +1,4 @@
-import { runTool, ToolError } from './run-tool.js';
+import { redactUrls, runTool, ToolError } from './run-tool.js';
 
 // `node` is always there, so these tests need no ffmpeg or poppler.
 const node = process.execPath;
@@ -19,6 +19,24 @@ describe('runTool', () => {
 
     expect(error).toBeInstanceOf(ToolError);
     expect(error).toMatchObject({ exitCode: 3, message: expect.stringContaining('broken file') });
+  });
+
+  it('drops the query string (a presigned signature) of URLs in the error', async () => {
+    const error = await runTool(
+      node,
+      [
+        '-e',
+        'process.stderr.write("Error opening input file http://s3:3900/b/k?X-Amz-Signature=secret."); process.exit(1)',
+      ],
+      options(),
+    ).catch((e: unknown) => e);
+
+    expect((error as Error).message).toContain('http://s3:3900/b/k?…');
+    expect((error as Error).message).not.toContain('secret');
+  });
+
+  it('leaves text without URLs alone', () => {
+    expect(redactUrls('moov atom not found')).toBe('moov atom not found');
   });
 
   it('kills a process that writes more than maxStdout', async () => {

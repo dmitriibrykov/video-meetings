@@ -70,8 +70,16 @@ export function runTool(command: string, args: string[], options: RunToolOptions
       if (signal.aborted) failure ??= new ToolError(`${command} was aborted`, null);
       if (failure) reject(failure);
       else if (code !== 0) {
-        reject(new ToolError(`${command} exited with ${code}: ${stderr.trim()}`, code));
+        reject(new ToolError(`${command} exited with ${code}: ${redactUrls(stderr.trim())}`, code));
       } else resolve(Buffer.concat(stdout));
     });
   });
+}
+
+/**
+ * Tools echo their input URL in errors, and a presigned URL carries its signature in the query
+ * string: drop the query before the message reaches a log.
+ */
+export function redactUrls(text: string): string {
+  return text.replace(/(https?:\/\/[^\s?]+)\?[^\s]*/g, '$1?…');
 }

@@ -194,6 +194,43 @@ describe('PreviewGenerator', () => {
     });
   });
 
+  it.each([
+    'ffmpeg exited with 195: Error opening input: Connection refused',
+    'ffmpeg exited with 8: Error opening input: Server returned 5XX Server Error reply',
+  ])('keeps a storage outage while reading a video retryable (%s)', async (message) => {
+    storage.presignInternalGet.mockResolvedValue('http://storage/video?sig');
+    runToolMock.mockRejectedValue(new ToolError(message, 1));
+
+    const error = await generator
+      .generate(job('video/mp4', 'recording'), signal())
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(UnrenderableFileError);
+  });
+
+  it.each([
+    ['video/mp4', 'mov'],
+    ['video/webm', 'matroska'],
+  ])(
+    'reads a %s only over HTTP(S) and with the %s demuxer, never a guessed one',
+    async (mimeType, demuxer) => {
+      storage.presignInternalGet.mockResolvedValue('http://storage/video?sig');
+      runToolMock.mockResolvedValue(await png(320, 240));
+
+      await generator.generate(job(mimeType, 'recording'), signal());
+
+      const args = runToolMock.mock.calls[0]?.[1] ?? [];
+      const input = args.indexOf('-i');
+      expect(args.slice(0, input)).toEqual(
+        expect.arrayContaining(['-protocol_whitelist', 'http,https,tcp,tls']),
+      );
+      expect(args[args.indexOf('-f')]).toBe('-f');
+      expect(args[args.indexOf('-f') + 1]).toBe(demuxer);
+      expect(args.indexOf('-f')).toBeLessThan(input);
+    },
+  );
+
   it('reports an unreadable video as unrenderable', async () => {
     storage.presignInternalGet.mockResolvedValue('http://storage/video?sig');
     runToolMock.mockRejectedValue(new ToolError('ffmpeg exited with 1: moov atom not found', 1));
