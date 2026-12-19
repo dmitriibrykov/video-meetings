@@ -207,7 +207,8 @@
         "pendingDescription": "Превью готовится и скоро появится здесь.",
         "unavailableTitle": "Превью недоступно",
         "unavailableDescription": "Этот файл не удалось показать. Его по-прежнему можно скачать.",
-        "play": "Воспроизвести {name}"
+        "play": "Воспроизвести {name}",
+        "readyAnnouncement": "Превью готово."
       },
       "player": {
         "label": "Запись {name}",

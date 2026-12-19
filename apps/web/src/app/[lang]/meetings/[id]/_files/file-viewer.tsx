@@ -4,7 +4,7 @@ import { Alert, Button, Modal, Spinner } from '@heroui/react';
 import { buttonVariants } from '@heroui/styles';
 import { Download } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { MeetingFile } from '@/lib/meeting-files';
 import { MediaPlayer } from './media-player';
 
@@ -89,7 +89,36 @@ export function FileViewer({
   );
 }
 
+/**
+ * The preview of an image or PDF, a "being prepared" note while it is `pending`, or a fallback.
+ * The list refreshes itself while a preview is pending, so the state can change while the viewer
+ * is open; a status region that stays mounted announces the change, since an element that only
+ * appears with the new content would not be read.
+ */
 function PreviewContent({ file }: { file: ViewerFile }) {
+  const t = useTranslations('meeting.files.preview');
+  const [announcement, setAnnouncement] = useState('');
+  const [previousState, setPreviousState] = useState(file.previewState);
+  if (previousState !== file.previewState) {
+    setPreviousState(file.previewState);
+    if (previousState === 'pending') {
+      setAnnouncement(
+        file.previewState === 'ready' ? t('readyAnnouncement') : t('unavailableTitle'),
+      );
+    }
+  }
+
+  return (
+    <>
+      <p className="sr-only" role="status">
+        {announcement}
+      </p>
+      <PreviewBody file={file} />
+    </>
+  );
+}
+
+function PreviewBody({ file }: { file: ViewerFile }) {
   const t = useTranslations('meeting.files.preview');
 
   if (file.previewState === 'ready' && file.previewUrl) {
@@ -110,9 +139,7 @@ function PreviewContent({ file }: { file: ViewerFile }) {
     return (
       <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-border px-4 py-12 text-center">
         <Spinner aria-hidden />
-        <p className="text-sm text-muted" role="status">
-          {t('pendingDescription')}
-        </p>
+        <p className="text-sm text-muted">{t('pendingDescription')}</p>
       </div>
     );
   }
