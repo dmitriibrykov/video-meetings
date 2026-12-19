@@ -64,6 +64,12 @@ const SWEEP_BATCH = 500;
 
 /** Seconds a download URL is valid; every download asks for a fresh one. */
 const DOWNLOAD_TTL = 5 * 60;
+/**
+ * Seconds a playback URL is valid. A media element keeps one URL for every Range request while it
+ * plays and seeks, so it must outlast a long recording; the player asks for a new one if it ends
+ * mid-playback.
+ */
+const PLAYBACK_TTL = 4 * 60 * 60;
 /** Seconds a preview URL is valid: the meeting page is rendered fresh, so an hour is plenty. */
 const PREVIEW_TTL = 60 * 60;
 
@@ -261,6 +267,30 @@ export class MeetingFilesService {
         toFileDto(file, canDeleteFile(user, file, meeting), await this.presignPreview(file)),
       ),
     );
+  }
+
+  /**
+   * A URL a `<video>` or `<audio>` element plays a recording from: `inline` (recordings are
+   * served with their canonical audio/video type, never one a browser would render as a page) and
+   * valid for `PLAYBACK_TTL`. Storage answers Range requests, so seeking works. 404 for documents,
+   * and for a file or meeting the user cannot see.
+   */
+  async playbackUrl(user: AuthUser, meetingId: string, fileId: string): Promise<{ url: string }> {
+    await this.meetings.findOneForUser(user, meetingId);
+    if (!uuid.safeParse(fileId).success) throw fileNotFound();
+
+    const file = await this.prisma.meetingFile.findFirst({
+      where: { id: fileId, meetingId, uploadStatus: 'uploaded', kind: 'recording' },
+    });
+    if (!file) throw fileNotFound();
+
+    const url = await this.storage.presignDownload(file.storageKey, {
+      fileName: file.originalName,
+      contentType: file.mimeType,
+      inline: true,
+      expiresIn: PLAYBACK_TTL,
+    });
+    return { url };
   }
 
   /**
