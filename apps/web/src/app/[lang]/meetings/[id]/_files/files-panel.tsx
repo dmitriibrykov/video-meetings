@@ -3,8 +3,12 @@ import { buttonVariants } from '@heroui/styles';
 import { Download, FolderOpen } from 'lucide-react';
 import { getFormatter, getLocale, getTranslations } from 'next-intl/server';
 import { getMeetingFiles, type MeetingFile } from '@/lib/meeting-files';
+import { DeleteFileButton } from './delete-file-button';
 import { FileIcon } from './file-icon';
 import { FileUpload } from './file-upload';
+import { FilesAnnouncerProvider } from './files-announcer';
+
+const HEADING_ID = 'meeting-files-title';
 
 /**
  * The files panel of a meeting: the upload control (client) and the list of uploaded files
@@ -20,23 +24,28 @@ export async function FilesPanel({ meetingId }: { meetingId: string }) {
       <Card.Header>
         <div className="flex min-w-0 flex-col gap-1">
           {/* `h2`, not `Card.Title` (an `h3`): the page heading is the `h1` right above. */}
-          <h2 className="text-lg font-semibold">{t('title')}</h2>
+          {/* Focus lands here after a delete removes the focused row (`tabIndex={-1}`). */}
+          <h2 className="text-lg font-semibold outline-none" id={HEADING_ID} tabIndex={-1}>
+            {t('title')}
+          </h2>
           <Card.Description>{t('description')}</Card.Description>
         </div>
       </Card.Header>
       <Card.Content className="flex flex-col gap-4">
-        <FileUpload meetingId={meetingId} />
-        {files ? (
-          <FileList files={files} />
-        ) : (
-          <Alert role="alert" status="danger">
-            <Alert.Indicator />
-            <Alert.Content>
-              <Alert.Title>{t('loadError.title')}</Alert.Title>
-              <Alert.Description>{t('loadError.description')}</Alert.Description>
-            </Alert.Content>
-          </Alert>
-        )}
+        <FilesAnnouncerProvider headingId={HEADING_ID}>
+          <FileUpload meetingId={meetingId} />
+          {files ? (
+            <FileList files={files} />
+          ) : (
+            <Alert role="alert" status="danger">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Title>{t('loadError.title')}</Alert.Title>
+                <Alert.Description>{t('loadError.description')}</Alert.Description>
+              </Alert.Content>
+            </Alert>
+          )}
+        </FilesAnnouncerProvider>
       </Card.Content>
     </Card>
   );
@@ -67,10 +76,13 @@ async function FileList({ files }: { files: MeetingFile[] }) {
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             {/* Wrapped, not truncated: a tooltip would hide the full name from keyboard users. */}
             <p className="font-medium [overflow-wrap:anywhere]">{file.name}</p>
-            {/* Size and date on one line, the uploader on the next, so no separator dangles. */}
-            <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
+            {/* Size and date on one line, the uploader on the next; below `md` the date gets its
+                own line too, since it does not fit next to the size and the dot would dangle. */}
+            <p className="flex items-center gap-x-2 text-sm text-muted max-md:flex-col max-md:items-start">
               <span className="tabular-nums">{formatSize(file.size, format.number)}</span>
-              <span aria-hidden>·</span>
+              <span aria-hidden className="max-md:hidden">
+                ·
+              </span>
               <time dateTime={file.uploadedAt ?? file.createdAt}>
                 {format.dateTime(new Date(file.uploadedAt ?? file.createdAt), {
                   dateStyle: 'medium',
@@ -80,22 +92,28 @@ async function FileList({ files }: { files: MeetingFile[] }) {
             </p>
             <p className="text-sm text-muted [overflow-wrap:anywhere]">{file.uploader.email}</p>
           </div>
-          {/* A plain link: the Route Handler redirects to a fresh presigned URL on each click. No
-              `download` attribute: storage sends `Content-Disposition: attachment` anyway, and
-              with it a 404 or the sign-in redirect would be saved as a file. */}
-          <a
-            aria-label={t('download', { name: file.name })}
-            // 44px below `md` (touch target size), like the other controls of the panel.
-            className={buttonVariants({
-              variant: 'tertiary',
-              isIconOnly: true,
-              className: 'shrink-0 max-md:size-11',
-            })}
-            href={`/${locale}/meetings/${file.meetingId}/files/${file.id}/download`}
-            title={t('download', { name: file.name })}
-          >
-            <Download aria-hidden className="size-4" />
-          </a>
+          {/* Stacked below `md`, so the name and email keep room to wrap at word boundaries. */}
+          <div className="flex shrink-0 gap-2 max-md:flex-col">
+            {/* A plain link: the Route Handler redirects to a fresh presigned URL on each click. No
+                `download` attribute: storage sends `Content-Disposition: attachment` anyway, and
+                with it a 404 or the sign-in redirect would be saved as a file. */}
+            <a
+              aria-label={t('download', { name: file.name })}
+              // 44px below `md` (touch target size), like the other controls of the panel.
+              className={buttonVariants({
+                variant: 'tertiary',
+                isIconOnly: true,
+                className: 'shrink-0 max-md:size-11',
+              })}
+              href={`/${locale}/meetings/${file.meetingId}/files/${file.id}/download`}
+              title={t('download', { name: file.name })}
+            >
+              <Download aria-hidden className="size-4" />
+            </a>
+            {file.canDelete ? (
+              <DeleteFileButton fileId={file.id} meetingId={file.meetingId} name={file.name} />
+            ) : null}
+          </div>
         </li>
       ))}
     </ul>

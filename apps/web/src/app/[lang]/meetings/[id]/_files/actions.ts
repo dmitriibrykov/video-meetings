@@ -5,7 +5,13 @@ import { refresh } from 'next/cache';
 import routing from '@/i18n/routing';
 import { apiFetch } from '@/lib/dal';
 import { isUuid, type MeetingFile, type PresignedUpload } from '@/lib/meeting-files';
-import { fileMetaSchema, type FileMeta, type FilesErrorCode } from './schema';
+import {
+  API_ERROR_CODES,
+  fileMetaSchema,
+  type ApiErrorCode,
+  type FileMeta,
+  type FilesErrorCode,
+} from './schema';
 
 /**
  * Server Actions of the files panel. They send only small JSON to the api: the file bytes go
@@ -45,8 +51,7 @@ export async function startUpload(
   );
   if (!response) return { error: 'serverUnavailable' };
   if (response.status === 400) return { error: 'invalidInput' };
-  if (response.status === 404) return { error: 'notFound' };
-  if (!response.ok) return { error: 'unexpected' };
+  if (!response.ok) return { error: await errorCodeOf(response) };
 
   const { file, upload } = (await response.json()) as {
     file: MeetingFile;
@@ -74,10 +79,51 @@ export async function completeUpload(
     locale,
   );
   if (!response) return { error: 'serverUnavailable' };
-  if (response.status === 404) return { error: 'notFound' };
-  if (response.status === 409) return { error: 'uploadIncomplete' };
-  if (!response.ok) return { error: 'unexpected' };
+  if (!response.ok) return { error: await errorCodeOf(response) };
 
   refresh();
   return { ok: true };
+}
+
+export type DeleteFileResult = { ok: true } | { error: FilesErrorCode };
+
+/**
+ * `DELETE /meetings/:id/files/:fileId`, for the uploader or the meeting owner (the api answers
+ * 403 `forbidden` to anyone else). After a delete, or when the file is already gone (404), the page
+ * re-renders, so the list drops it.
+ */
+export async function deleteFile(
+  locale: unknown,
+  meetingId: unknown,
+  fileId: unknown,
+): Promise<DeleteFileResult> {
+  if (!hasLocale(routing.locales, locale) || !isUuid(meetingId) || !isUuid(fileId)) {
+    return { error: 'corruptedRequest' };
+  }
+
+  const response = await apiFetch(
+    `/meetings/${meetingId}/files/${fileId}`,
+    { method: 'DELETE' },
+    locale,
+  );
+  if (!response) return { error: 'serverUnavailable' };
+  if (response.ok || response.status === 404) refresh();
+  if (response.ok) return { ok: true };
+  return { error: await errorCodeOf(response) };
+}
+
+/**
+ * The panel's error code for a failed api response: the api's stable `{ code }` (413
+ * `fileTooLarge`, 415 `unsupportedType`, 422 `typeMismatch`, …), `notFound` for a 404 (which has
+ * no code), a code guessed from the status for an answer without one, `unexpected` otherwise.
+ */
+async function errorCodeOf(response: Response): Promise<FilesErrorCode> {
+  if (response.status === 404) return 'notFound';
+  const body: unknown = await response.json().catch(() => null);
+  const code = typeof body === 'object' && body !== null && 'code' in body ? body.code : null;
+  if (API_ERROR_CODES.includes(code as ApiErrorCode)) return code as ApiErrorCode;
+  // No code of ours: an answer from a proxy or gateway in front of the api.
+  if (response.status === 413) return 'fileTooLarge';
+  if (response.status >= 502 && response.status <= 504) return 'serverUnavailable';
+  return 'unexpected';
 }
